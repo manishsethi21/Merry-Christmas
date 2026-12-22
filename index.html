@@ -1,0 +1,4057 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>A Little Christmas Bell</title>
+
+<style>
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #030306;
+    touch-action: none;
+}
+
+canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+</style>
+</head>
+
+<body>
+
+<canvas id="canvas"></canvas>
+
+<script>
+
+/* =========================================================
+   A LITTLE CHRISTMAS BELL
+   Self-contained ASCII 3D mathematical animation
+========================================================= */
+
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+let W, H, DPR, CELL;
+
+function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+    CELL = Math.max(9, Math.min(15, Math.min(W, H) / 48));
+}
+
+window.addEventListener("resize", resize);
+resize();
+
+/* =========================================================
+   COLORS
+========================================================= */
+
+const GOLD = "#f1cb69";
+const GOLD_BRIGHT = "#ffe7a0";
+const RED = "#a6384c";
+const GREEN = "#4c926b";
+
+const BLUE = "#778bff";
+const BLUE_BRIGHT = "#b4c3ff";
+const PURPLE = "#a18bff";
+const ORANGE = "#ff9b52";
+const RED_BRIGHT = "#ff617a";
+
+const WHITE = "#e8e2d5";
+const SILVER = "#c7cbd4";
+
+/* =========================================================
+   STATE
+========================================================= */
+
+const state = {
+    phase: "bell",
+
+    time: 0,
+    phaseTime: 0,
+
+    touches: 0,
+    maxTouches: 24,
+
+    fireInputs: 0,
+    maxFireInputs: 4,
+    blanksSinceLive: 0,
+    cylinderAngle: 0,
+    cylinderSpinStart: 0,
+
+    started: false,
+    broken: false,
+
+    bellAngle: 0,
+    bellVelocity: 0,
+
+    catX: 0,
+    catY: 0,
+
+    catTargetX: 0,
+    catTargetY: 0,
+
+    catDirection: 1,
+
+    excitement: 0,
+
+    flightTime: 0
+};
+
+let fragments = [];
+let weaponFragments = [];
+let trails = [];
+let stars = [];
+
+let cameraX = 0;
+let cameraY = 0;
+let cameraZ = 0;
+let cameraZoom = 1; // projectile-only cinematic zoom, while the flight scene is active
+
+let projectile = {
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: -1
+};
+
+/* =========================================================
+   HELPERS
+========================================================= */
+
+function random(min, max) {
+    return Math.random() * (max - min) + min;
+}
+
+function lerp(a, b, t) {
+    return a + (b - a) * t;
+}
+
+function clamp(v, min, max) {
+    return Math.max(min, Math.min(max, v));
+}
+
+function easeOut(t) {
+    t = clamp(t, 0, 1);
+    return 1 - Math.pow(1 - t, 3);
+}
+
+function easeInOut(t) {
+    t = clamp(t, 0, 1);
+    return t < .5
+        ? 4 * t * t * t
+        : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+/* =========================================================
+   MATHEMATICAL 3D PROJECTION
+========================================================= */
+
+const FOV = 550;
+
+function project(x, y, z) {
+
+    x -= cameraX;
+    y -= cameraY;
+    z -= cameraZ;
+
+    const depth = (FOV * cameraZoom) / Math.max(30, FOV + z);
+
+    return {
+        x: W / 2 + x * depth,
+        y: H / 2 - y * depth,
+        scale: depth
+    };
+}
+
+function drawChar(x, y, char, color, size = 1, alpha = 1) {
+
+    if (x < -20 || x > W + 20 || y < -20 || y > H + 20) {
+        return;
+    }
+
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+
+    ctx.font = `${CELL * size}px monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    ctx.fillText(char, x, y);
+
+    ctx.globalAlpha = 1;
+}
+
+function draw3D(x, y, z, char, color, size = 1, alpha = 1) {
+
+    const p = project(x, y, z);
+
+    drawChar(
+        p.x,
+        p.y,
+        char,
+        color,
+        size * p.scale,
+        alpha
+    );
+}
+
+/* =========================================================
+   3D LINE
+========================================================= */
+
+function drawLine3D(a, b, char, color, density = 12, size = 1) {
+
+    for (let i = 0; i <= density; i++) {
+
+        const t = i / density;
+
+        const x = lerp(a.x, b.x, t);
+        const y = lerp(a.y, b.y, t);
+        const z = lerp(a.z, b.z, t);
+
+        draw3D(x, y, z, char, color, size);
+    }
+}
+
+/* =========================================================
+   BACKGROUND STARS
+========================================================= */
+
+for (let i = 0; i < 450; i++) {
+
+    stars.push({
+        x: random(-W * 0.72, W * 0.72),
+        y: random(-H * 0.72, H * 0.72),
+        z: random(-260, -60),
+        brightness: random(.08, .4),
+        size: random(.3, .7)
+    });
+}
+
+function drawBackground() {
+
+    ctx.fillStyle = "#030306";
+    ctx.fillRect(0, 0, W, H);
+
+    for (const star of stars) {
+
+        const p = project(
+            cameraX + star.x,
+            cameraY + star.y,
+            cameraZ + star.z
+        );
+
+        const brightness =
+            star.brightness +
+            Math.sin(state.time * 1.5 + star.x) * .04;
+
+        drawChar(
+            p.x,
+            p.y,
+            ".",
+            `rgba(190,175,145,${Math.max(.02, brightness)})`,
+            1,
+            star.size
+        );
+    }
+}
+
+/* =========================================================
+   BELL POSITION
+========================================================= */
+
+function getBellPosition() {
+
+    return {
+        x: Math.sin(state.bellAngle) * CELL * 1.25,
+        y: 0,
+        z: 0
+    };
+}
+
+/* =========================================================
+   CHRISTMAS STRING
+========================================================= */
+
+function drawString() {
+
+    if (state.broken) return;
+
+    const bell = getBellPosition();
+
+    const anchorY = Math.min(H * .16, CELL * 19);
+
+    const bellTop = bell.y + CELL * 8.2;
+
+    const segments = Math.max(
+        24,
+        Math.floor((anchorY - bellTop) / (CELL * .32))
+    );
+
+    for (let i = 0; i < segments; i++) {
+
+        const t = i / segments;
+
+        const x = Math.sin(state.bellAngle) * CELL * 1.25 * t;
+
+        const y = lerp(anchorY, bellTop, t);
+
+        draw3D(
+            x,
+            y,
+            0,
+            "|",
+            RED,
+            .85
+        );
+
+        if (i % 4 === 0) {
+
+            draw3D(
+                x + CELL * .22,
+                y,
+                .02,
+                ".",
+                GREEN,
+                .7
+            );
+        }
+
+        if (i % 7 === 0) {
+
+            draw3D(
+                x - CELL * .22,
+                y,
+                .02,
+                "*",
+                RED,
+                .65
+            );
+        }
+    }
+
+    draw3D(
+        bell.x,
+        bellTop,
+        0,
+        "O",
+        GOLD_BRIGHT,
+        1.25
+    );
+}
+
+/* =========================================================
+   ASCII 3D BELL
+========================================================= */
+
+function drawBell() {
+
+    if (state.broken) return;
+
+    const bell = getBellPosition();
+    const rotation = state.bellAngle * .72;
+
+    const rows = 34;
+    const columns = 64;
+    const bellHeight = CELL * 13.2;
+    const topY = bell.y + CELL * 8.15;
+
+    for (let j = 0; j <= rows; j++) {
+
+        const t = j / rows;
+
+        const radius = CELL * (
+            .72 + 4.75 * Math.pow(t, .82) + .18 * Math.sin(t * Math.PI)
+        );
+
+        const y = topY - t * bellHeight;
+
+        for (let i = 0; i < columns; i++) {
+
+            const angle = i / columns * Math.PI * 2;
+
+            const x = Math.cos(angle) * radius;
+            const z = Math.sin(angle) * radius * .72;
+
+            const rx = x * Math.cos(rotation) - z * Math.sin(rotation);
+            const rz = x * Math.sin(rotation) + z * Math.cos(rotation);
+
+            const facing = Math.cos(angle);
+            const shimmer = Math.sin(state.time * 2.2 + angle * 3.4 + t * 8) * .16;
+            const highlight = Math.max(0, facing) * .52 + shimmer;
+
+            let glyph;
+
+            if (j < 4) glyph = (i % 3 === 0) ? "." : "+";
+            else if (t > .82) glyph = (i % 4 === 0) ? "#" : "=";
+            else if (highlight > .48) glyph = (i % 3 === 0) ? "*" : "+";
+            else if (highlight > .12) glyph = (i % 2 === 0) ? "+" : ":";
+            else glyph = (i % 4 === 0) ? "." : " ";
+
+            if (glyph === " ") {
+                if (i % 7 !== 0) continue;
+                glyph = ".";
+            }
+
+            const color = highlight > .55
+                ? GOLD_BRIGHT
+                : highlight > .16
+                    ? GOLD
+                    : "#9a7137";
+
+            draw3D(
+                bell.x + rx,
+                y,
+                rz,
+                glyph,
+                color,
+                glyph === "#" ? 1.18 : 1.08,
+                highlight < -.05 ? .58 : .92
+            );
+        }
+    }
+
+    const rimRadius = CELL * 5.45;
+    const rimY = bell.y - CELL * 5.05;
+
+    for (let i = 0; i < 96; i++) {
+
+        const a = i / 96 * Math.PI * 2;
+        const front = Math.sin(a);
+
+        draw3D(
+            bell.x + Math.cos(a) * rimRadius,
+            rimY,
+            Math.sin(a) * rimRadius * .72,
+            front > 0 ? "=" : "-",
+            front > 0 ? GOLD_BRIGHT : "#9a7137",
+            1.12
+        );
+    }
+
+    draw3D(bell.x, bell.y - CELL * 5.75, CELL * .35, "o", GOLD_BRIGHT, 1.45);
+    draw3D(bell.x, bell.y - CELL * 6.25, CELL * .35, "*", GOLD, 1.15);
+}
+/* =========================================================
+   ASCII KITTEN
+========================================================= */
+
+const kittenIdle = [
+    " /\\_/\\\\ ",
+    "( o.o )",
+    " > ^ < ",
+    " /| |\\ "
+];
+
+const kittenAttack = [
+    " /\\_/\\\\ ",
+    "( >.< )",
+    " /| * |\\",
+    "  /   \\\\ "
+];
+
+const kittenExcited = [
+    " /\\_/\\\\ ",
+    "( O.O )",
+    " /| ^ |\\",
+    "  /   \\\\ "
+];
+
+function drawKitten() {
+
+    if (!state.started || state.broken) return;
+
+    const bounce =
+        Math.sin(
+            state.time * (4 + state.excitement * 12)
+        ) * CELL * .5;
+
+    const x = state.catX;
+    const y = state.catY + bounce;
+
+    let sprite = kittenIdle;
+
+    if (state.excitement > .65) {
+        sprite = kittenExcited;
+    }
+
+    if (state.excitement > .85) {
+        sprite = kittenAttack;
+    }
+
+    const size = CELL * 1.25;
+
+    for (let row = 0; row < sprite.length; row++) {
+
+        for (let col = 0; col < sprite[row].length; col++) {
+
+            const char = sprite[row][col];
+
+            if (char === " ") continue;
+
+            let color = "#b8a995";
+
+            if (char === "o" || char === "O") {
+                color = "#b8d99a";
+            }
+
+            if (char === "*") {
+                color = GOLD_BRIGHT;
+            }
+
+            if (char === "^") {
+                color = "#d4b6b0";
+            }
+
+            if (char === "." || char === ">") {
+                color = "#e8d8c6";
+            }
+
+            drawChar(
+                x + (col - sprite[row].length / 2) * size,
+                y + (row - sprite.length / 2) * size,
+                char,
+                color,
+                1.1
+            );
+        }
+    }
+}
+
+/* =========================================================
+   KITTEN ENTRANCE
+========================================================= */
+
+function summonKitten() {
+
+    if (state.started) return;
+
+    state.started = true;
+
+    const direction = Math.floor(random(0, 4));
+
+    const targetX = W / 2 + random(-CELL * 8, CELL * 8);
+
+    const targetY = H * .62;
+
+    state.catTargetX = targetX;
+    state.catTargetY = targetY;
+
+    if (direction === 0) {
+
+        state.catX = -CELL * 12;
+        state.catY = targetY;
+        state.catDirection = 1;
+
+    } else if (direction === 1) {
+
+        state.catX = W + CELL * 12;
+        state.catY = targetY;
+        state.catDirection = -1;
+
+    } else if (direction === 2) {
+
+        state.catX = targetX;
+        state.catY = H + CELL * 8;
+
+    } else {
+
+        state.catX = targetX;
+        state.catY = -CELL * 8;
+    }
+}
+
+/* =========================================================
+   BELL BREAK FRAGMENTS
+========================================================= */
+
+function createFragments() {
+
+    const bell = getBellPosition();
+
+    fragments = [];
+
+    for (let i = 0; i < 150; i++) {
+
+        fragments.push({
+
+            x: bell.x + random(-CELL * 5.2, CELL * 5.2),
+
+            y: bell.y + random(-CELL * 6.2, CELL * 8.2),
+
+            z: random(-.8, .8),
+
+            vx: random(-5, 5),
+
+            vy: random(-5, 5),
+
+            vz: random(-5, 5),
+
+            life: random(1.5, 3.5),
+
+            maxLife: 3.5,
+
+            glyph: ["*", "+", ".", "@", "x"][
+                Math.floor(random(0, 5))
+            ]
+        });
+    }
+}
+
+function updateFragments(dt) {
+
+    for (let i = fragments.length - 1; i >= 0; i--) {
+
+        const p = fragments[i];
+
+        p.life -= dt;
+
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+
+        p.vy -= 2 * dt;
+
+        if (p.life <= 0) {
+            fragments.splice(i, 1);
+        }
+    }
+}
+
+function drawFragments() {
+
+    for (const p of fragments) {
+
+        const alpha = Math.max(0, p.life / p.maxLife);
+
+        draw3D(
+            p.x,
+            p.y,
+            p.z,
+            p.glyph,
+            GOLD,
+            1.1,
+            alpha
+        );
+    }
+}
+
+/* =========================================================
+   REVOLVER 3D ASCII MODEL
+========================================================= */
+
+function drawRevolver() {
+
+    const unit = CELL * 6.2;
+    const phaseT = state.phaseTime;
+
+    let tilt = 0.10;
+    let yankX = 0;
+    let yankY = 0;
+
+    // Only the frame moves during the tilt/recoil phases. During chamber open/close,
+    // the frame stays fixed and the cylinder is translated along its local side axis.
+    let chamberSlide = 0;
+
+    if (state.phase === "tilt") {
+        const pulse = Math.sin(Math.min(1, phaseT / 0.9) * Math.PI);
+        tilt = 0.10 + pulse * 0.22;
+        yankX = -Math.sin(phaseT * 10) * unit * 0.13;
+        yankY = Math.sin(phaseT * 13) * unit * 0.06;
+    } else if (state.phase === "chamber") {
+        tilt = 0.10;
+        chamberSlide = easeOut(Math.min(1, phaseT / 0.42)) * 0.82;
+    } else if (state.phase === "close") {
+        tilt = 0.10;
+        chamberSlide = 0.82 * (1 - easeOut(Math.min(1, phaseT / 0.55)));
+    } else if (state.phase === "fakeFire") {
+        // A blank still produces a short recoil kick, but no projectile.
+        const recoil = Math.sin(Math.min(1, phaseT / 0.16) * Math.PI);
+        tilt = 0.10 - recoil * 0.13;
+        yankX = -recoil * unit * 0.12;
+        yankY = recoil * unit * 0.055;
+    } else if (state.phase === "fire") {
+        const recoil = Math.sin(Math.min(1, phaseT / 0.35) * Math.PI);
+        tilt = 0.14 - recoil * 0.20;
+        yankX = -recoil * unit * 0.22;
+        yankY = recoil * unit * 0.10;
+    } else {
+        yankY = Math.sin(state.time * 1.1) * unit * 0.025;
+    }
+
+    // Shared 3/4 view: barrel points diagonally up-left into the composition.
+    // A stronger yaw/pitch exposes the near side, top plane, and cylinder depth.
+    // Main revolver orientation
+    const yaw = 0.35 + tilt;
+    const pitch = 1.05;
+    const screenRoll = 0.70;
+
+    function point(x, y, z, localSideOffset = 0) {
+        const X = x * unit;
+        const Y = y * unit;
+        // localSideOffset moves a component along the revolver's side/depth axis.
+        const Z = (z + localSideOffset) * unit;
+        const yawX = X * Math.cos(yaw) - Z * Math.sin(yaw);
+        const yawZ = X * Math.sin(yaw) + Z * Math.cos(yaw);
+        const pitchY = Y * Math.cos(pitch) - yawZ * Math.sin(pitch);
+        const pitchZ = Y * Math.sin(pitch) + yawZ * Math.cos(pitch);
+        const rolledX = pitchY * Math.cos(screenRoll) - yawX * Math.sin(screenRoll);
+        const rolledY = pitchY * Math.sin(screenRoll) + yawX * Math.cos(screenRoll);
+        return {
+            x: rolledX + W * 0.22 + yankX,
+            y: rolledY - H * 0.22 + yankY,
+            z: pitchZ
+        };
+    }
+
+    // Cylinder-only transform: keep the barrel, frame, grip, and trigger guard fixed.
+    function cylinderPoint(x, y, z) {
+        // Rotate the cylinder around its longitudinal local X axis. During a blank
+        // click the cylinder visibly spins in place instead of sliding backward.
+        const dy = y - 0.13;
+        const dz = z - 0.06;
+        let angle = state.cylinderAngle;
+        if (state.phase === "fakeFire") {
+            const spinT = Math.min(1, phaseT / 0.34);
+            angle += spinT * Math.PI * 2.15;
+        }
+        const rotatedY = 0.13 + dy * Math.cos(angle) - dz * Math.sin(angle);
+        const rotatedZ = 0.06 + dy * Math.sin(angle) + dz * Math.cos(angle);
+        return point(x, rotatedY, rotatedZ, chamberSlide);
+    }
+
+    function line(a, b, glyph, color, density = 18, size = 1, alpha = 0.95) {
+        const A = point(a[0], a[1], a[2]);
+        const B = point(b[0], b[1], b[2]);
+        for (let i = 0; i <= density; i++) {
+            const t = i / density;
+            draw3D(lerp(A.x, B.x, t), lerp(A.y, B.y, t), lerp(A.z, B.z, t), glyph, color, size, alpha);
+        }
+    }
+
+    // Barrel: build an actual ASCII cylindrical volume, not just a few flat rails.
+    const barrelStart = 0.35, barrelEnd = 3.38;
+    const barrelR = 0.19;
+    for (let station = 0; station <= 22; station++) {
+        const x = lerp(barrelStart, barrelEnd, station / 22);
+        for (let ring = 0; ring < 28; ring++) {
+            const a = ring / 28 * Math.PI * 2;
+            const y = 0.42 + Math.sin(a) * barrelR;
+            const z = Math.cos(a) * barrelR * 1.12;
+            const p = point(x, y, z);
+            const lit = Math.cos(a) > -0.1;
+            const glyph = station % 4 === 0 ? (ring % 3 === 0 ? "*" : "+") : (ring % 4 === 0 ? "." : "-");
+            draw3D(p.x, p.y, p.z, glyph, lit ? SILVER : "#737987", station % 4 === 0 ? 0.95 : 0.72, lit ? 0.92 : 0.65);
+        }
+    }
+    // Barrel rails and top sight give the upper silhouette a clear raised profile.
+    line([0.30, 0.64, 0.10], [3.24, 0.64, 0.10], "=", "#e6e8ed", 48, 1.15);
+    line([0.32, 0.60, -0.12], [3.20, 0.60, -0.12], "-", "#858c99", 44, 0.92);
+    line([0.48, 0.22, 0.20], [3.05, 0.22, 0.20], ".", "#d7dbe2", 42, 0.82);
+    line([0.45, 0.10, -0.20], [2.90, 0.10, -0.20], "-", "#626977", 38, 0.86);
+    line([2.78, 0.68, 0.02], [3.05, 0.80, 0.02], "^", GOLD_BRIGHT, 8, 1.0);
+
+    // Muzzle: nested 3D rings, including inner bore and rear lip.
+    for (let ringIndex = 0; ringIndex < 3; ringIndex++) {
+        const radius = [0.24, 0.18, 0.11][ringIndex];
+        for (let i = 0; i < 48; i++) {
+            const a = i / 48 * Math.PI * 2;
+            const p = point(3.40 - ringIndex * 0.045,
+                0.42 + Math.sin(a) * radius,
+                Math.cos(a) * radius * 1.12);
+            draw3D(p.x, p.y, p.z, i % 3 === 0 ? "O" : ".",
+                ringIndex === 0 ? GOLD_BRIGHT : SILVER, ringIndex === 0 ? 1.08 : 0.82, 0.96);
+        }
+    }
+
+    // Main frame: layered front/back outlines and cross-sections create volume.
+    const frameFront = 0.48, frameBack = -0.42;
+    const frameOutline = [
+        [-0.88, 0.52], [0.42, 0.58], [0.72, 0.28], [0.58, -0.30],
+        [0.12, -0.48], [-0.72, -0.24], [-0.88, 0.52]
+    ];
+    for (let i = 0; i < frameOutline.length - 1; i++) {
+        const a = frameOutline[i], b = frameOutline[i + 1];
+        line([a[0], a[1], frameFront], [b[0], b[1], frameFront], i % 2 ? "=" : "/", SILVER, 20, 1.05);
+        line([a[0], a[1], frameBack], [b[0], b[1], frameBack], "-", "#737987", 20, 0.88);
+        line([a[0], a[1], frameFront], [a[0], a[1], frameBack], ":", GOLD, 8, 0.9);
+    }
+    // Dense frame surface stippling, in several depth layers like the bell's mesh.
+    for (let layer = 0; layer <= 7; layer++) {
+        const z = lerp(frameBack, frameFront, layer / 7);
+        for (let row = 0; row <= 12; row++) {
+            const y = lerp(-0.34, 0.48, row / 12);
+            for (let col = 0; col <= 16; col++) {
+                const x = lerp(-0.78, 0.58, col / 16);
+                if (((row * 3 + col + layer) % 4) !== 0) continue;
+                const p = point(x, y, z);
+                draw3D(p.x, p.y, p.z, (layer % 2 === 0) ? "." : "+", layer > 4 ? SILVER : "#9a9eaa", 0.62, 0.54);
+            }
+        }
+    }
+
+    // Cylinder: a true longitudinal barrel-like body (axis along local X),
+    // with a single circular end face and six recessed chamber mouths.
+    // This avoids the previous pile-of-discs appearance.
+    const cylX = -0.38, cylY = 0.13, cylZ = 0.06;
+    const cylHalfLength = 0.34;
+    const cylRadius = 0.37;
+    const cylStartX = cylX - cylHalfLength;
+    const cylEndX = cylX + cylHalfLength;
+
+    // Cylindrical side wall: longitudinal rows around the Y/Z cross-section.
+    for (let station = 0; station <= 18; station++) {
+        const x = lerp(cylStartX, cylEndX, station / 18);
+        for (let ring = 0; ring < 40; ring++) {
+            const a = ring / 40 * Math.PI * 2;
+            const y = cylY + Math.sin(a) * cylRadius;
+            const z = cylZ + Math.cos(a) * cylRadius;
+            const p = cylinderPoint(x, y, z);
+            const lit = Math.cos(a) > -0.15;
+            const glyph = station % 3 === 0 ? (ring % 4 === 0 ? "O" : "+") : (ring % 5 === 0 ? "." : "-");
+            draw3D(p.x, p.y, p.z, glyph, lit ? SILVER : "#747b88", station % 3 === 0 ? 0.92 : 0.68, lit ? 0.88 : 0.62);
+        }
+    }
+
+    // End rims: circular rings in the Y/Z plane, giving the cylinder a barrel end.
+    for (let rim = 0; rim < 3; rim++) {
+        const x = cylEndX - rim * 0.035;
+        const radius = cylRadius - rim * 0.045;
+        for (let i = 0; i < 56; i++) {
+            const a = i / 56 * Math.PI * 2;
+            const p = cylinderPoint(x, cylY + Math.sin(a) * radius, cylZ + Math.cos(a) * radius);
+            draw3D(p.x, p.y, p.z, i % 4 === 0 ? "O" : ".", rim === 0 ? GOLD_BRIGHT : SILVER, rim === 0 ? 1.0 : 0.78, 0.94);
+        }
+    }
+
+    // Six recessed chamber mouths on the end face, arranged around the center.
+    const chamberOrbit = 0.245;
+    const chamberMouthRadius = 0.092;
+    for (let chamber = 0; chamber < 6; chamber++) {
+        const a = chamber / 6 * Math.PI * 2;
+        const mouthY = cylY + Math.sin(a) * chamberOrbit;
+        const mouthZ = cylZ + Math.cos(a) * chamberOrbit;
+        // Dark inner socket, then a bright machined lip.
+        for (let rim = 0; rim < 2; rim++) {
+            const radius = chamberMouthRadius + (rim === 0 ? 0.018 : 0);
+            const x = cylEndX + (rim === 0 ? 0.012 : -0.012);
+            for (let i = 0; i < 28; i++) {
+                const q = i / 28 * Math.PI * 2;
+                const p = cylinderPoint(x, mouthY + Math.sin(q) * radius, mouthZ + Math.cos(q) * radius);
+                draw3D(p.x, p.y, p.z, i % 4 === 0 ? "O" : ".", rim === 0 ? "#343a46" : (chamber === 0 ? GOLD_BRIGHT : "#c4c9d2"), rim === 0 ? 0.88 : 0.78, 0.92);
+            }
+        }
+        const center = cylinderPoint(cylEndX + 0.018, mouthY, mouthZ);
+        draw3D(center.x, center.y, center.z, chamber === 0 ? "@" : "o", chamber === 0 ? "#45bfff" : "#7b8492", chamber === 0 ? 0.95 : 0.72, 0.9);
+    }
+
+    // Grip: thick 3D shell with both side planes, cross-bracing, and luminous edge.
+    const gripFront = 0.38, gripBack = -0.36;
+    // Rounded grip heel: several contour points create a curved, non-rectangular base.
+    const gripFrontPts = [
+        [-0.78, -0.18],
+        [-1.02, -0.72],
+        [-1.20, -1.18],
+        [-1.34, -1.48],
+        [-1.31, -1.58],
+        [-1.22, -1.66],
+        [-1.08, -1.72],
+        [-0.90, -1.76],
+        [-0.70, -1.77],
+        [-0.53, -1.74],
+        [-0.42, -1.68],
+        [-0.34, -1.48],
+        [-0.25, -0.88],
+        [-0.18, -0.22]
+    ];
+    const gripBackPts = gripFrontPts.map(([x,y]) => [x,y,gripBack]);
+    for (let i = 0; i < gripFrontPts.length; i++) {
+        const a = gripFrontPts[i], b = gripFrontPts[(i + 1) % gripFrontPts.length];
+        line([a[0],a[1],gripFront],[b[0],b[1],gripFront], "\\", RED, 24, 1.08);
+        line([a[0],a[1],gripBack],[b[0],b[1],gripBack], "-", "#7d3044", 24, 0.92);
+        line([a[0],a[1],gripFront],[a[0],a[1],gripBack], ":", GOLD, 10, 0.9);
+    }
+    for (let row = 0; row < 11; row++) {
+        const t = row / 10;
+        line([-1.22 + t * 0.58, -0.42 - t * 1.12, gripFront],
+             [-0.38 - t * 0.10, -0.50 - t * 1.18, gripFront], "/", "#d36b7e", 12, 0.78, 0.76);
+    }
+    line([-1.14, -0.58, 0.42], [-0.40, -0.70, 0.42], ".", "#e6a0a9", 18, 0.82, 0.88);
+    line([-1.22, -0.98, 0.42], [-0.34, -1.10, 0.42], ".", "#e6a0a9", 18, 0.82, 0.88);
+
+    // Trigger guard is a rounded, depth-extruded loop.
+    const guard = [[0.42,-0.18,0.34],[0.42,-0.68,0.34],[-0.22,-0.72,0.34],[-0.22,-0.18,0.34]];
+    const guardBack = guard.map(([x,y,z]) => [x,y,z-0.42]);
+    for (let i = 0; i < guard.length; i++) {
+        const a = guard[i], b = guard[(i+1)%guard.length];
+        line(a,b,"-",GOLD,14,0.96);
+        line(guardBack[i],guardBack[(i+1)%guardBack.length],"-","#9a7137",14,0.82);
+        line(a,guardBack[i],":",GOLD_BRIGHT,7,0.82);
+    }
+    line([0.08,-0.24,0.48],[-0.02,-0.56,0.48],"\\",GOLD_BRIGHT,12,1.0);
+
+    // Soft point halo around the assembled object.
+    for (let i = 0; i < 36; i++) {
+        const a = i / 36 * Math.PI * 2;
+        const h = point(Math.cos(a) * 2.35, Math.sin(a) * 1.82, -0.62);
+        draw3D(h.x,h.y,h.z,".","rgba(198,174,120,0.32)",0.72,0.42);
+    }
+}
+
+/* =========================================================
+   REVOLVER FRAGMENTS
+========================================================= */
+
+function createWeaponFragments() {
+
+    weaponFragments = [];
+
+    const targetPoints = [];
+
+    // Barrel
+    for (let i = 0; i < 50; i++) {
+
+        targetPoints.push({
+            x: random(.2, 3.4) * CELL * 6.2,
+            y: random(.1, .55) * CELL * 6.2,
+            z: random(-.2, .2) * CELL * 6.2
+        });
+    }
+
+    // Body
+    for (let i = 0; i < 30; i++) {
+
+        targetPoints.push({
+            x: random(-1.1, .8) * CELL * 6.2,
+            y: random(-.2, .45) * CELL * 6.2,
+            z: random(-.2, .2) * CELL * 6.2
+        });
+    }
+
+    // Grip
+    for (let i = 0; i < 30; i++) {
+
+        targetPoints.push({
+            x: random(-1.4, -.2) * CELL * 6.2,
+            y: random(-1.7, -.1) * CELL * 6.2,
+            z: random(-.2, .2) * CELL * 6.2
+        });
+    }
+
+    // Cylinder
+    for (let i = 0; i < 25; i++) {
+
+        const angle = random(0, Math.PI * 2);
+
+        targetPoints.push({
+            x: (-.38 + Math.cos(angle) * .47) * CELL * 6.2,
+            y: (.13 + Math.sin(angle) * .47) * CELL * 6.2,
+            z: .36 * CELL * 6.2
+        });
+    }
+
+    for (const target of targetPoints) {
+
+        weaponFragments.push({
+
+            x: random(-3, 3),
+            y: random(-3, 3),
+            z: random(-3, 3),
+
+            target,
+
+            glyph: ["*", "+", ".", "@", "x"][
+                Math.floor(random(0, 5))
+            ],
+
+            color: Math.random() > .5 ? GOLD : SILVER
+        });
+    }
+}
+
+function drawWeaponFragments() {
+
+    const t = easeInOut(state.phaseTime / 3);
+
+    for (const p of weaponFragments) {
+
+        const xLocal = lerp(p.x, p.target.x, t);
+        const yLocal = lerp(p.y, p.target.y, t);
+        const z = lerp(p.z, p.target.z, t);
+
+        // Match the revolver's full 3/4 perspective and bottom-right placement.
+        const yaw = 0.72 + 0.10;
+        const pitch = -0.48;
+        const screenRoll = 0.70;
+
+        const yawX = xLocal * Math.cos(yaw) - z * Math.sin(yaw);
+        const yawZ = xLocal * Math.sin(yaw) + z * Math.cos(yaw);
+        const pitchY = yLocal * Math.cos(pitch) - yawZ * Math.sin(pitch);
+        const pitchZ = yLocal * Math.sin(pitch) + yawZ * Math.cos(pitch);
+
+        const x = pitchY * Math.cos(screenRoll) - yawX * Math.sin(screenRoll) + W * 0.22;
+        const y = pitchY * Math.sin(screenRoll) + yawX * Math.cos(screenRoll) - H * 0.22;
+
+        draw3D(
+            x,
+            y,
+            pitchZ,
+            p.glyph,
+            p.color,
+            1
+        );
+    }
+}
+
+/* =========================================================
+   CARTRIDGE
+========================================================= */
+
+function drawCartridge() {
+
+    if (
+        state.phase !== "chamber" &&
+        state.phase !== "close" &&
+        state.phase !== "ready"
+    ) return;
+
+    const unit = CELL * 6.2;
+    const phaseT = state.phaseTime;
+
+    let tilt = state.phase === "chamber" ? 0.38 : 0.28;
+
+    let yankX = state.phase === "chamber"
+        ? -unit * 0.22
+        : -unit * 0.12 * (1 - easeOut(phaseT / 0.8));
+
+    let chamberShift = state.phase === "chamber"
+        ? -easeOut(Math.min(1, phaseT / 0.42)) * 0.82
+        : state.phase === "close"
+            ? -0.82 * (1 - easeOut(Math.min(1, phaseT / 0.55)))
+            : 0;
+
+    const yaw = -1.8 + tilt;
+    const pitch = 0.55;
+
+    const a = 0.18;
+
+    // Nudge the cartridge back toward the barrel/frame junction instead of
+    // letting it sit too far forward on the cylinder's exposed side.
+    const x = (
+        -0.38 + Math.cos(a) * 0.47 + 0.24 + chamberShift
+    ) * unit;
+
+    const y = (
+        0.13 + Math.sin(a) * 0.47
+    ) * unit;
+
+    const z = (
+        0.36 + Math.cos(a) * 0.10 +
+        (state.phase === "chamber" ? 0.16 : 0)
+    ) * unit;
+
+    const yawX = x * Math.cos(yaw) - z * Math.sin(yaw);
+    const yawZ = x * Math.sin(yaw) + z * Math.cos(yaw);
+
+    const pitchY = y * Math.cos(pitch) - yawZ * Math.sin(pitch);
+    const pitchZ = y * Math.sin(pitch) + yawZ * Math.cos(pitch);
+
+    const screenRoll = 0.78;
+    const rolledX = pitchY * Math.cos(screenRoll) - yawX * Math.sin(screenRoll);
+    const rolledY = pitchY * Math.sin(screenRoll) + yawX * Math.cos(screenRoll);
+
+    const cartridgeX = rolledX + W * 0.22 + yankX;
+    const cartridgeY = rolledY - H * 0.22;
+    const cartridgeZ = pitchZ;
+
+    const glow = 0.72 + Math.sin(state.time * 5.0) * 0.22;
+
+    draw3D(
+        cartridgeX,
+        cartridgeY,
+        cartridgeZ + unit * 0.08,
+        "*",
+        "#45bfff",
+        1.35,
+        glow
+    );
+
+    draw3D(
+        cartridgeX,
+        cartridgeY,
+        cartridgeZ + unit * 0.04,
+        "@",
+        "#45bfff",
+        1.55,
+        1
+    );
+
+    draw3D(
+        cartridgeX,
+        cartridgeY + unit * 0.08,
+        cartridgeZ + unit * 0.06,
+        "+",
+        "#7bd8ff",
+        1.0,
+        0.95
+    );
+}
+
+/* =========================================================
+   PROJECTILE
+========================================================= */
+
+function drawProjectile() {
+    // Dense, elongated ASCII projectile silhouette. Nose points along -Z;
+    // the cylindrical casing and narrow base rim make it read as a round,
+    // rather than a circular glyph or a flat particle.
+    const pulse = 0.985 + Math.sin(state.time * 8) * 0.015;
+    const unit = CELL * 0.72;
+    const length = 2.55;
+    const circumferenceSteps = 32;
+
+    // Radius profile: pointed ogive nose, full cylindrical casing, then base rim.
+    const profile = [
+        { z: -1.18, r: 0.025, glyph: '.' },
+        { z: -1.02, r: 0.095, glyph: ':' },
+        { z: -0.84, r: 0.19, glyph: '/' },
+        { z: -0.62, r: 0.29, glyph: '|' },
+        { z: -0.40, r: 0.36, glyph: '#' },
+        { z: -0.18, r: 0.39, glyph: '#' },
+        { z:  0.05, r: 0.40, glyph: '#' },
+        { z:  0.34, r: 0.40, glyph: '▓' },
+        { z:  0.66, r: 0.40, glyph: '▓' },
+        { z:  0.96, r: 0.40, glyph: '#' },
+        { z:  1.18, r: 0.40, glyph: '#' },
+        { z:  1.30, r: 0.43, glyph: '=' },
+        { z:  1.40, r: 0.46, glyph: '=' },
+        { z:  1.48, r: 0.39, glyph: '-' }
+    ];
+
+    // Circumferential layers create the rounded 3D silhouette.
+    for (let ri = 0; ri < profile.length; ri++) {
+        const ring = profile[ri];
+        const radius = ring.r * unit;
+        for (let i = 0; i < circumferenceSteps; i++) {
+            const angle = (i / circumferenceSteps) * Math.PI * 2;
+            const x = projectile.x + Math.cos(angle) * radius;
+            const y = projectile.y + Math.sin(angle) * radius;
+            const z = projectile.z + ring.z * unit;
+            const light = Math.max(0, Math.cos(angle - 0.72));
+            let color = ri <= 3 ? '#e8bd68' : (ri >= 11 ? '#d69a42' : (light > 0.68 ? '#fff0b8' : '#b9873d'));
+            let glyph = ring.glyph;
+            if (ri >= 4 && ri <= 10) glyph = light > 0.7 ? '|' : (light > 0.25 ? '#' : ':');
+            draw3D(x, y, z, glyph, color, (ri <= 3 ? 0.94 : 1.08) * pulse, 0.98);
+        }
+    }
+
+    // Closely spaced longitudinal surface tracks connect the rings into a dense casing.
+    const tracks = 24;
+    const steps = 30;
+    for (let track = 0; track < tracks; track++) {
+        const angle = (track / tracks) * Math.PI * 2;
+        const cosA = Math.cos(angle), sinA = Math.sin(angle);
+        for (let step = 0; step <= steps; step++) {
+            const t = step / steps;
+            const zLocal = -0.98 + t * 2.32;
+            let radiusLocal;
+            if (t < 0.36) {
+                const q = t / 0.36;
+                radiusLocal = 0.08 + 0.32 * (1 - Math.pow(1 - q, 1.65));
+            } else {
+                radiusLocal = 0.40;
+            }
+            const x = projectile.x + cosA * radiusLocal * unit;
+            const y = projectile.y + sinA * radiusLocal * unit;
+            const z = projectile.z + zLocal * unit;
+            const frontLight = Math.max(0, Math.cos(angle - 0.72));
+            const glyph = t < 0.36 ? (track % 2 ? '/' : '\\') : (frontLight > 0.7 ? '|' : (track % 3 ? '#' : ':'));
+            const color = t < 0.36 ? '#d9a84f' : (frontLight > 0.7 ? '#fff0b8' : '#c3974c');
+            draw3D(x, y, z, glyph, color, 0.92 * pulse, 0.92);
+        }
+    }
+
+    // Small axial highlights reinforce the pointed tip and the flat base face.
+    draw3D(projectile.x, projectile.y, projectile.z - unit * 1.2, '.', '#fff4c8', 1.15, 1);
+    draw3D(projectile.x, projectile.y, projectile.z + unit * 1.48, '+', '#e4b45e', 1.0, 0.96);
+}
+
+/* =========================================================
+   STAR TRAILS
+========================================================= */
+
+function createTrailParticle() {
+
+    const colors = [
+        BLUE,
+        BLUE_BRIGHT,
+        PURPLE,
+        RED_BRIGHT,
+        ORANGE
+    ];
+
+    trails.push({
+
+        x: projectile.x + random(-CELL * 0.42, CELL * 0.42),
+
+        y: projectile.y + random(-CELL * 0.42, CELL * 0.42),
+
+        z: projectile.z + random(CELL * 0.45, CELL * 2.2),
+
+        vx: random(-CELL * 1.1, CELL * 1.1),
+
+        vy: random(-CELL * 1.1, CELL * 1.1),
+
+        vz: random(CELL * 1.2, CELL * 4.2),
+
+        life: random(0.65, 2.6),
+
+        maxLife: 2.6,
+
+        glyph: ["*", "+", ".", "x", "@"][
+            Math.floor(random(0, 5))
+        ],
+
+        size: random(0.72, 1.18),
+
+        color: colors[Math.floor(random(0, colors.length))]
+    });
+}
+
+function updateTrailParticles(dt) {
+
+    for (let i = trails.length - 1; i >= 0; i--) {
+
+        const p = trails[i];
+
+        p.life -= dt;
+
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+
+        if (p.life <= 0) {
+
+            trails.splice(i, 1);
+        }
+    }
+}
+
+function drawTrailParticles() {
+
+    for (const p of trails) {
+
+        const alpha = Math.max(0, p.life / p.maxLife);
+
+        draw3D(
+            p.x,
+            p.y,
+            p.z,
+            p.glyph,
+            p.color,
+            p.size,
+            alpha
+        );
+    }
+}
+
+/* =========================================================
+   CHRISTMAS ROOM REVEAL (post-projectile sequence)
+   This is intentionally a separate 2D scene. It does not modify
+   or redraw the revolver/barrel geometry.
+========================================================= */
+
+function drawChristmasRoom(sceneCtx) {
+    const t = state.phaseTime;
+    const impactPhase = state.phase === "impact";
+    const revealPhase = state.phase === "treeReveal";
+    const lightsPhase = state.phase === "treeLights";
+    const fallPhase = state.phase === "ornamentFall";
+    const rollPhase = state.phase === "ornamentRoll";
+    const flowerPhase = state.phase === "flowerReveal";
+    const collapsePhase = state.phase === "flowerCollapse";
+    const moonLoopPhase = state.phase === "moonLoop";
+    const lightsElapsed = lightsPhase ? t : (fallPhase || rollPhase ? 99 : 0);
+
+    // Final transition: the bouquet gently folds inward and contracts to a point.
+    if (collapsePhase) {
+        const p = clamp(t / 2.6, 0, 1);
+        const scale = 1 - easeInOut(p);
+        const fade = 1 - easeInOut(clamp((p - 0.58) / 0.42, 0, 1));
+        sceneCtx.fillStyle = "#030711";
+        sceneCtx.fillRect(0, 0, W, H);
+        const cx = W * 0.5, cy = H * 0.49;
+        sceneCtx.save();
+        sceneCtx.translate(cx, cy);
+        sceneCtx.scale(Math.max(0.015, scale), Math.max(0.015, scale));
+        sceneCtx.globalAlpha = fade;
+        const colors = ["#f4c64d", "#83a8f2", "#c83e5a"];
+        for (let fi = 0; fi < 3; fi++) {
+            const fx = (fi - 1) * W * 0.095;
+            const fy = fi === 1 ? -H * 0.055 : H * 0.015;
+            sceneCtx.fillStyle = colors[fi];
+            for (let petal = 0; petal < 9; petal++) {
+                const a = petal * Math.PI * 2 / 9 + t * 0.7;
+                sceneCtx.save();
+                sceneCtx.translate(fx, fy);
+                sceneCtx.rotate(a);
+                sceneCtx.beginPath();
+                sceneCtx.ellipse(0, -CELL * 3.1, CELL * 1.15, CELL * 2.7, 0, 0, Math.PI * 2);
+                sceneCtx.fill();
+                sceneCtx.restore();
+            }
+            sceneCtx.fillStyle = "#f6e7b0";
+            sceneCtx.beginPath(); sceneCtx.arc(fx, fy, CELL * 1.2, 0, Math.PI * 2); sceneCtx.fill();
+        }
+        sceneCtx.restore();
+        // A luminous central pinprick remains as the bouquet completes its fold.
+        const glow = sceneCtx.createRadialGradient(cx, cy, 0, cx, cy, CELL * (1.2 + (1-p)*5));
+        glow.addColorStop(0, `rgba(222,224,255,${0.85 * (1-p)})`);
+        glow.addColorStop(1, "rgba(80,120,210,0)");
+        sceneCtx.fillStyle = glow;
+        sceneCtx.fillRect(cx-CELL*8, cy-CELL*8, CELL*16, CELL*16);
+        return;
+    }
+
+    // Endless closing tableau: a typography-built moon at the horizon and
+    // flowing, broken text-reflections across a dark blue ocean.
+    if (moonLoopPhase) {
+        const u = t;
+        const intro = easeOut(clamp(u / 0.82, 0, 1));
+        sceneCtx.fillStyle = "#020205";
+        sceneCtx.fillRect(0, 0, W, H);
+
+        sceneCtx.save();
+        sceneCtx.translate(W * 0.5, H * 0.50);
+        sceneCtx.scale(Math.max(0.001, intro), Math.max(0.001, intro));
+        sceneCtx.translate(-W * 0.5, -H * 0.50);
+
+        const phrase = "you can close this now";
+        const horizonY = H * 0.505;
+        const moonCx = W * 0.5;
+        const moonR = Math.min(W * 0.255, H * 0.245);
+        const moonCy = horizonY - moonR * 0.90;
+
+        // Reference-like moon: large, dense, readable phrase rows shaped to a
+        // circle. Characters remain crisp; the circle is defined by row widths.
+        const moonFont = Math.max(17, Math.min(27, CELL * 2.55));
+        const moonLine = moonFont * 0.72;
+        const charPitch = moonFont * 0.535;
+        const phrasePitch = phrase.length * charPitch + moonFont * 0.32;
+        const halo = sceneCtx.createRadialGradient(moonCx, moonCy, moonR * 0.20, moonCx, moonCy, moonR * 1.45);
+        halo.addColorStop(0, "rgba(78,100,225,0.10)");
+        halo.addColorStop(0.62, "rgba(42,65,170,0.045)");
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        sceneCtx.fillStyle = halo;
+        sceneCtx.fillRect(moonCx - moonR * 1.5, moonCy - moonR * 1.5, moonR * 3, moonR * 3);
+
+        sceneCtx.save();
+        sceneCtx.beginPath();
+        sceneCtx.arc(moonCx, moonCy, moonR, 0, Math.PI * 2);
+        sceneCtx.clip();
+        sceneCtx.font = `600 ${moonFont}px monospace`;
+        sceneCtx.textAlign = "left";
+        sceneCtx.textBaseline = "middle";
+        const moonRows = Math.ceil((moonR * 2) / moonLine) + 1;
+        for (let row = 0; row < moonRows; row++) {
+            const yLocal = -moonR + row * moonLine;
+            const norm = yLocal / moonR;
+            const halfWidth = moonR * Math.sqrt(Math.max(0, 1 - norm * norm));
+            const rowY = moonCy + yLocal + Math.sin(u * 0.42 + row * 0.20) * 0.9;
+            const width = halfWidth * 2;
+            const repeats = Math.max(1, Math.ceil(width / phrasePitch) + 2);
+            const line = (phrase + " ").repeat(repeats);
+            const lineWidth = repeats * phrasePitch;
+            const shimmer = 0.88 + 0.12 * (0.5 + 0.5 * Math.sin(u * 0.8 + row * 0.16));
+            sceneCtx.fillStyle = row % 5 === 0
+                ? `rgba(145,162,255,${shimmer})`
+                : `rgba(245,247,255,${shimmer})`;
+            sceneCtx.fillText(line, moonCx - lineWidth * 0.5 + Math.sin(u * 0.20 + row * 0.12) * 2.2, rowY);
+        }
+        sceneCtx.restore();
+
+        // Horizon glows softly without becoming a graphic line.
+        sceneCtx.fillStyle = "rgba(115,139,255,0.24)";
+        sceneCtx.fillRect(W * 0.12, horizonY, W * 0.76, 1.2);
+
+        // Ocean made from close-set text bands. Each band is sampled along a
+        // genuine sinusoidal surface, creating visibly rolling horizontal waves.
+        const oceanTop = horizonY + 2;
+        const oceanBottom = H * 0.965;
+        const oceanFont = Math.max(14, Math.min(22, CELL * 2.05));
+        const rowGap = oceanFont * 0.64;
+        const phraseWidth = phrase.length * oceanFont * 0.535;
+        const rowCount = Math.ceil((oceanBottom - oceanTop) / rowGap);
+        sceneCtx.save();
+        sceneCtx.beginPath();
+        sceneCtx.rect(0, oceanTop, W, oceanBottom - oceanTop);
+        sceneCtx.clip();
+        sceneCtx.font = `600 ${oceanFont}px monospace`;
+        sceneCtx.textAlign = "center";
+        sceneCtx.textBaseline = "middle";
+        for (let row = 0; row < rowCount; row++) {
+            const depth = row / Math.max(1, rowCount - 1);
+            const yBase = oceanTop + row * rowGap;
+            const waveAmp = 8 + depth * 27;
+            const waveLen = W * (0.34 + depth * 0.12);
+            const phase = u * (0.9 + depth * 0.55) - row * 0.19;
+            const drift = u * (12 + depth * 28) + row * phraseWidth * 0.28;
+            const fade = (0.82 - depth * 0.52) * (0.82 + 0.18 * Math.sin(u * 1.0 + row * 0.15));
+            const mirror = depth > 0.48;
+            sceneCtx.globalAlpha = mirror ? 0.76 : 1;
+            for (let col = -5; col <= 5; col++) {
+                const x = col * phraseWidth * 0.92 - (drift % (phraseWidth * 0.92));
+                const normalizedX = x / waveLen;
+                const yWave = Math.sin(normalizedX * Math.PI * 2 + phase) * waveAmp
+                    + Math.sin(normalizedX * Math.PI * 4 - phase * 0.62) * waveAmp * 0.24;
+                const y = yBase + yWave;
+                sceneCtx.save();
+                if (mirror) {
+                    sceneCtx.translate(x, y);
+                    sceneCtx.scale(1, -1);
+                    sceneCtx.fillStyle = (row + col) % 4 === 0
+                        ? `rgba(133,153,255,${fade})`
+                        : `rgba(239,243,255,${fade})`;
+                    sceneCtx.fillText(phrase, 0, 0);
+                } else {
+                    sceneCtx.fillStyle = (row + col) % 4 === 0
+                        ? `rgba(133,153,255,${fade})`
+                        : `rgba(239,243,255,${fade})`;
+                    sceneCtx.fillText(phrase, x, y);
+                }
+                sceneCtx.restore();
+            }
+        }
+
+        // Subtle moving highlights follow the same wave field, rather than
+        // flickering randomly across the water.
+        sceneCtx.font = `${Math.max(11, oceanFont * 0.72)}px monospace`;
+        const glints = ".:·°o";
+        for (let i = 0; i < 90; i++) {
+            const x = (i * 97.3 + u * (18 + (i % 7) * 7)) % W;
+            const depth = ((i * 0.618) % 1);
+            const yBase = oceanTop + depth * (oceanBottom - oceanTop);
+            const amp = 8 + depth * 27;
+            const wave = Math.sin((x / (W * (0.34 + depth * 0.12))) * Math.PI * 2 + u * 1.1 - i * 0.12) * amp;
+            const alpha = 0.18 + 0.25 * (0.5 + 0.5 * Math.sin(u * 1.15 + i * 0.4));
+            sceneCtx.fillStyle = i % 4 === 0
+                ? `rgba(133,153,255,${alpha})`
+                : `rgba(230,235,255,${alpha})`;
+            sceneCtx.fillText(glints[i % glints.length], x, yBase + wave);
+        }
+        sceneCtx.restore();
+        sceneCtx.restore();
+        return;
+    }
+
+    // Flower reveal: the room dissolves as the resting ornament zooms forward,
+    // then three ASCII-rendered flowers emerge over a Starry-Night-inspired palette.
+    if (flowerPhase) {
+        const q = clamp(t / 2.15, 0, 1);
+        const flowerFade = easeOut(clamp((t - 0.72) / 1.25, 0, 1));
+        // Liminal Starry-Night atmosphere: a deep cobalt/indigo field with
+        // broad, painterly light currents. The movement is slow and continuous;
+        // flower center is deliberately held darker so the bouquet stays dominant.
+        const bg = sceneCtx.createLinearGradient(W * 0.04, H * 0.08, W * 0.92, H * 0.96);
+        bg.addColorStop(0, "#06102b");
+        bg.addColorStop(0.16, "#123b82");
+        bg.addColorStop(0.34, "#285aa0");
+        bg.addColorStop(0.52, "#1b3475");
+        bg.addColorStop(0.70, "#3c5688");
+        bg.addColorStop(0.84, "#b28a57");
+        bg.addColorStop(0.93, "#d7b77b");
+        bg.addColorStop(1, "#0b1a3b");
+        sceneCtx.fillStyle = bg;
+        sceneCtx.fillRect(0, 0, W, H);
+
+        // Broad atmospheric color clouds that pulse in brightness rather than
+        // flashing. They provide depth before the scene is converted to ASCII.
+        const pulse = 0.5 + 0.5 * Math.sin(t * 0.72);
+        const cloud = sceneCtx.createRadialGradient(W * (0.24 + 0.035 * Math.sin(t * 0.31)), H * 0.28,
+            H * 0.025, W * 0.32, H * 0.36, W * 0.72);
+        cloud.addColorStop(0, `rgba(93,151,220,${0.19 + pulse * 0.08})`);
+        cloud.addColorStop(0.42, "rgba(42,87,163,0.18)");
+        cloud.addColorStop(1, "rgba(5,13,36,0)");
+        sceneCtx.fillStyle = cloud;
+        sceneCtx.fillRect(0, 0, W, H);
+
+        // Dense flowing ribbons: each one is a thick, multi-layered curved
+        // streak with moving highlights, subtle inner texture and varied width.
+        sceneCtx.save();
+        sceneCtx.lineCap = "round";
+        sceneCtx.lineJoin = "round";
+        const ribbonColors = [
+            ["#244f9b", "#7aaee4", "#d2d9ed"],
+            ["#172d70", "#426fc0", "#a6c8e8"],
+            ["#725c8c", "#d0a66d", "#f2d9a0"],
+            ["#1b3c83", "#5b91d2", "#b5d9f0"],
+            ["#273b76", "#8295bd", "#e4c58a"]
+        ];
+        for (let band = 0; band < 24; band++) {
+            const phase = t * (0.18 + (band % 5) * 0.035) + band * 0.61;
+            const lane = band / 23;
+            const yBase = H * (0.05 + lane * 0.91);
+            const xShift = Math.sin(phase) * W * (0.045 + (band % 4) * 0.012);
+            const curveRise = H * (0.10 + (band % 6) * 0.027);
+            const x0 = -W * 0.12 + xShift;
+            const x1 = W * (0.30 + 0.14 * Math.sin(phase * 0.7));
+            const x2 = W * (0.68 + 0.12 * Math.cos(phase * 0.53));
+            const x3 = W * 1.12 - xShift * 0.6;
+            const y0 = yBase + Math.sin(phase * 0.8) * curveRise;
+            const y1 = yBase - curveRise * (1.2 + Math.sin(phase) * 0.35);
+            const y2 = yBase + curveRise * (0.65 + Math.cos(phase * 0.9) * 0.4);
+            const y3 = yBase - Math.sin(phase * 0.62) * curveRise * 0.7;
+            const palette = ribbonColors[band % ribbonColors.length];
+            const width = Math.max(CELL * 0.7, H * (0.012 + (band % 4) * 0.004));
+            const shimmer = 0.5 + 0.5 * Math.sin(t * 1.05 + band * 1.7);
+            sceneCtx.globalAlpha = 0.10 + shimmer * 0.13;
+            sceneCtx.strokeStyle = palette[0];
+            sceneCtx.lineWidth = width * 2.25;
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(x0, y0);
+            sceneCtx.bezierCurveTo(x1, y1, x2, y2, x3, y3);
+            sceneCtx.stroke();
+            sceneCtx.globalAlpha = 0.12 + shimmer * 0.17;
+            sceneCtx.strokeStyle = palette[1];
+            sceneCtx.lineWidth = width * 0.92;
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(x0, y0);
+            sceneCtx.bezierCurveTo(x1, y1, x2, y2, x3, y3);
+            sceneCtx.stroke();
+            sceneCtx.globalAlpha = 0.07 + shimmer * 0.11;
+            sceneCtx.strokeStyle = palette[2];
+            sceneCtx.lineWidth = Math.max(CELL * 0.18, width * 0.20);
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(x0, y0 - width * 0.16);
+            sceneCtx.bezierCurveTo(x1, y1 - width * 0.18, x2, y2 - width * 0.12, x3, y3 - width * 0.08);
+            sceneCtx.stroke();
+        }
+
+        // Smaller, nested spiral strokes add painterly density and a sense of
+        // currents curling through an immense empty space.
+        for (let swirl = 0; swirl < 15; swirl++) {
+            const phase = t * 0.24 + swirl * 0.77;
+            const cx = W * (0.18 + swirl * 0.047) + Math.sin(phase) * W * 0.035;
+            const cy = H * (0.12 + (swirl % 7) * 0.115) + Math.cos(phase * 0.8) * H * 0.035;
+            const rx = W * (0.12 + (swirl % 4) * 0.035);
+            const ry = H * (0.035 + (swirl % 3) * 0.018);
+            const shimmer = 0.5 + 0.5 * Math.sin(t * 0.9 + swirl * 1.2);
+            sceneCtx.globalAlpha = 0.08 + shimmer * 0.10;
+            sceneCtx.strokeStyle = ["#6fa8dc", "#b5c9e6", "#d7b77b", "#426fc0"][swirl % 4];
+            sceneCtx.lineWidth = Math.max(CELL * 0.24, H * (0.002 + (swirl % 3) * 0.001));
+            sceneCtx.beginPath();
+            sceneCtx.ellipse(cx, cy, rx, ry, -0.34 + Math.sin(phase) * 0.12,
+                0.12 + phase * 0.2, Math.PI * (1.48 + (swirl % 3) * 0.12) + phase * 0.2);
+            sceneCtx.stroke();
+        }
+        sceneCtx.restore();
+
+        // Keep the backdrop visually dense at the edges, but subdued directly
+        // behind the blooms and stems so their color and detail remain crisp.
+        const flowerFocus = sceneCtx.createRadialGradient(W * 0.50, H * 0.49, H * 0.04,
+            W * 0.50, H * 0.49, H * 0.48);
+        flowerFocus.addColorStop(0, "rgba(3,8,25,0.42)");
+        flowerFocus.addColorStop(0.48, "rgba(4,10,28,0.20)");
+        flowerFocus.addColorStop(1, "rgba(3,8,25,0)");
+        sceneCtx.fillStyle = flowerFocus;
+        sceneCtx.fillRect(0, 0, W, H);
+
+        // Ornament-like zoom cue: scales up and dissolves away at the center.
+        const orbR = CELL * (1.4 + q * Math.min(W, H) / CELL * 0.44);
+        const orbX = W * 0.5, orbY = H * 0.52;
+        if (t < 1.45) {
+            const orbAlpha = 1 - easeInOut(clamp(t / 1.45, 0, 1));
+            const glow = sceneCtx.createRadialGradient(orbX, orbY, 0, orbX, orbY, orbR * 1.8);
+            glow.addColorStop(0, `rgba(255,225,135,${0.85 * orbAlpha})`);
+            glow.addColorStop(0.35, `rgba(255,180,65,${0.35 * orbAlpha})`);
+            glow.addColorStop(1, "rgba(255,180,65,0)");
+            sceneCtx.fillStyle = glow;
+            sceneCtx.fillRect(0, 0, W, H);
+            sceneCtx.fillStyle = `rgba(255,220,125,${orbAlpha})`;
+            sceneCtx.beginPath(); sceneCtx.arc(orbX, orbY, Math.min(orbR, Math.min(W,H)*0.48), 0, Math.PI*2); sceneCtx.fill();
+        }
+
+        // A compact bouquet: three heads clustered together, with their stems
+        // converging into one shared bundle. Bloom animates from closed buds.
+        const bloom = easeOut(clamp((t - 0.95) / 2.85, 0, 1));
+        // Once fully open, a restrained breathing motion keeps the petals alive.
+        const bloomBreath = bloom > 0.985 ? 1 + Math.sin(t * 2.15) * 0.025 : 1;
+        const baseY = H * 0.72;
+        const bouquetBaseX = W * 0.50;
+        const flowers = [
+            { x: W * 0.405, y: H * 0.385, scale: 1.12, kind: "sunflower", petal: "#f4c64d", center: "#4b321d" },
+            { x: W * 0.500, y: H * 0.325, scale: 1.22, kind: "hydrangea", petal: "#83a8f2", center: "#d9d8ff" },
+            { x: W * 0.595, y: H * 0.385, scale: 1.12, kind: "orchid", petal: "#c83e5a", center: "#f4b5c8" }
+        ];
+        sceneCtx.save();
+        sceneCtx.globalAlpha = flowerFade;
+
+        // Per-flower emissive shader treatment inspired by the supplied luminous
+        // pixel-flower reference. Each bloom gets its own colored halo, soft core
+        // light and animated phosphor shimmer; the actual petal silhouettes remain
+        // the established geometry so their shape does not collapse or droop.
+        flowers.forEach((f, fi) => {
+            const headScale = CELL * (3.2 + Math.min(W, H) / 210) * f.scale * 2.85 * bloomBreath;
+            const headRadius = headScale * (f.kind === "hydrangea" ? 0.43 : 0.40) * (0.22 + bloom * 0.78);
+            const shimmer = 0.72 + 0.28 * Math.sin(t * (1.45 + fi * 0.17) + fi * 2.1);
+            const halo = sceneCtx.createRadialGradient(f.x, f.y, headRadius * 0.04,
+                f.x, f.y, headRadius * 1.65);
+            const haloColor = f.kind === "sunflower" ? [255, 198, 72]
+                : f.kind === "hydrangea" ? [151, 157, 255] : [244, 78, 151];
+            halo.addColorStop(0, `rgba(${haloColor[0]},${haloColor[1]},${haloColor[2]},${0.20 * shimmer * bloom})`);
+            halo.addColorStop(0.38, `rgba(${haloColor[0]},${haloColor[1]},${haloColor[2]},${0.12 * shimmer * bloom})`);
+            halo.addColorStop(0.72, `rgba(${haloColor[0]},${haloColor[1]},${haloColor[2]},${0.045 * shimmer * bloom})`);
+            halo.addColorStop(1, `rgba(${haloColor[0]},${haloColor[1]},${haloColor[2]},0)`);
+            sceneCtx.fillStyle = halo;
+            sceneCtx.beginPath(); sceneCtx.arc(f.x, f.y, headRadius * 1.65, 0, Math.PI * 2); sceneCtx.fill();
+
+            // A faint luminous nucleus and shifting pixel-like flecks simulate a
+            // shader's grain/emission without adding hard geometric petals.
+            const core = sceneCtx.createRadialGradient(f.x, f.y, 0, f.x, f.y, headRadius * 0.52);
+            core.addColorStop(0, `rgba(255,244,255,${0.11 * shimmer * bloom})`);
+            core.addColorStop(0.5, `rgba(${haloColor[0]},${haloColor[1]},${haloColor[2]},${0.07 * shimmer * bloom})`);
+            core.addColorStop(1, "rgba(0,0,0,0)");
+            sceneCtx.fillStyle = core;
+            sceneCtx.beginPath(); sceneCtx.arc(f.x, f.y, headRadius * 0.52, 0, Math.PI * 2); sceneCtx.fill();
+        });
+
+        // Reference-driven petal geometry: broad, irregular, multi-lobed edges.
+        // The silhouette is sampled as a contour rather than a smooth single Bezier,
+        // so the ASCII conversion preserves the ruffles and layered petal tips.
+        function drawPetal(cx, cy, angle, length, width, color, curve = 0.16, openness = 1) {
+            // Luminous phosphor / pixel-shader petal treatment. Keep the petal's
+            // local silhouette stable; only a tiny independent breeze rotation
+            // is applied so petals never collapse or hang downward.
+            sceneCtx.save();
+            sceneCtx.translate(cx, cy);
+            const windPhase = t * (0.92 + ((Math.abs(cx * 0.013 + cy * 0.009)) % 0.34))
+                + cx * 0.017 + cy * 0.011 + angle * 2.7;
+            const petalWind = Math.sin(windPhase) * (0.006 + 0.010 * clamp(openness, 0, 1));
+            sceneCtx.rotate(angle + petalWind);
+
+            const halfW = width * 0.5;
+            const steps = 56;
+            const profile = (u, side) => {
+                const shoulder = Math.pow(Math.max(0, Math.sin(Math.PI * Math.pow(u, 0.78))), 0.56);
+                const scallop = 1
+                    + 0.13 * Math.sin(u * Math.PI * 12 + (side > 0 ? 0.3 : 1.05))
+                    + 0.065 * Math.sin(u * Math.PI * 23 + side * 0.7)
+                    + 0.028 * Math.sin(u * Math.PI * 37 + side * 1.4);
+                return side * halfW * shoulder * scallop
+                    + width * curve * Math.sin(Math.PI * u) * (0.24 + u * 0.76);
+            };
+
+            // Build the ruffled, softly rounded silhouette.
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(0, 0);
+            for (let i = 1; i <= steps; i++) {
+                const u = i / steps;
+                sceneCtx.lineTo(profile(u, 1), length * u);
+            }
+            sceneCtx.quadraticCurveTo(width * 0.17, length * 1.045, 0, length * 0.985);
+            for (let i = steps; i >= 1; i--) {
+                const u = i / steps;
+                sceneCtx.lineTo(profile(u, -1), length * u);
+            }
+            sceneCtx.quadraticCurveTo(-width * 0.17, length * 0.10, 0, 0);
+            sceneCtx.closePath();
+
+            // Diffuse, surface-wide emissive pigment: no hard bright outline.
+            // The reference reads as a softly glowing, textured petal body.
+            const hex = color.match(/^#([0-9a-f]{6})$/i);
+            const rgb = hex ? [
+                parseInt(hex[1].slice(0, 2), 16),
+                parseInt(hex[1].slice(2, 4), 16),
+                parseInt(hex[1].slice(4, 6), 16)
+            ] : [190, 150, 235];
+            const tint = (r, g, b, a) => `rgba(${r},${g},${b},${a})`;
+
+            // A softly lit base pigment with shadow held inside the petal.
+            const pigment = sceneCtx.createLinearGradient(-halfW * 0.9, length * 0.08,
+                halfW * 0.8, length * 0.98);
+            pigment.addColorStop(0, tint(rgb[0] * 0.50, rgb[1] * 0.48, rgb[2] * 0.62, 0.94));
+            pigment.addColorStop(0.22, tint(rgb[0] * 0.90, rgb[1] * 0.86, rgb[2] * 1.05, 0.98));
+            pigment.addColorStop(0.48, tint(Math.min(255,rgb[0]*1.24), Math.min(255,rgb[1]*1.22), Math.min(255,rgb[2]*1.25), 0.97));
+            pigment.addColorStop(0.72, tint(rgb[0] * 0.92, rgb[1] * 0.88, rgb[2] * 1.02, 0.95));
+            pigment.addColorStop(1, tint(rgb[0] * 0.40, rgb[1] * 0.38, rgb[2] * 0.55, 0.90));
+            sceneCtx.fillStyle = pigment;
+            sceneCtx.shadowColor = tint(rgb[0], rgb[1], rgb[2], 0.72);
+            sceneCtx.shadowBlur = Math.max(4, width * 0.42);
+            sceneCtx.fill();
+            sceneCtx.shadowBlur = 0;
+
+            // Soft broad light pools diffuse through the petal face.
+            const faceGlow = sceneCtx.createRadialGradient(
+                -width * 0.08, length * 0.42, width * 0.04,
+                -width * 0.08, length * 0.42, width * 0.92);
+            faceGlow.addColorStop(0, "rgba(255,245,255,0.52)");
+            faceGlow.addColorStop(0.30, tint(Math.min(255,rgb[0]*1.18), Math.min(255,rgb[1]*1.16), Math.min(255,rgb[2]*1.20), 0.32));
+            faceGlow.addColorStop(0.68, tint(rgb[0], rgb[1], rgb[2], 0.13));
+            faceGlow.addColorStop(1, "rgba(12,8,30,0.16)");
+            sceneCtx.fillStyle = faceGlow;
+            sceneCtx.fill();
+
+            // Soft mottled, pixel-like texture distributed over the whole face.
+            // Grain is blended, not drawn as bright isolated edge flecks.
+            for (let grain = 0; grain < 210; grain++) {
+                const u = 0.07 + ((grain * 37) % 211) / 230;
+                const side = (grain % 2) ? 1 : -1;
+                const gx = profile(u, side) * (0.10 + ((grain * 13) % 79) / 100);
+                const gy = length * u;
+                const wave = 0.5 + 0.5 * Math.sin(t * (0.72 + (grain % 7) * 0.09) + grain * 1.71);
+                const lightGrain = grain % 5 === 0;
+                sceneCtx.fillStyle = lightGrain
+                    ? `rgba(255,242,255,${0.055 + wave * 0.095})`
+                    : tint(rgb[0], rgb[1], rgb[2], 0.035 + wave * 0.075);
+                const fleck = Math.max(0.65, width * (0.010 + (grain % 3) * 0.004));
+                sceneCtx.fillRect(gx, gy, fleck, fleck);
+            }
+
+            // A barely visible central diffusion ridge (not a sharp contour).
+            sceneCtx.save();
+            sceneCtx.globalAlpha = 0.24;
+            sceneCtx.strokeStyle = "rgba(255,242,255,0.72)";
+            sceneCtx.lineWidth = Math.max(1.2, width * 0.10);
+            sceneCtx.shadowColor = tint(rgb[0], rgb[1], rgb[2], 0.8);
+            sceneCtx.shadowBlur = Math.max(3, width * 0.32);
+            sceneCtx.lineCap = "round";
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(0, length * 0.12);
+            sceneCtx.bezierCurveTo(width * 0.08, length * 0.35,
+                -width * 0.06, length * 0.66, 0, length * 0.88);
+            sceneCtx.stroke();
+            sceneCtx.restore();
+            sceneCtx.restore();
+        }
+
+        // The stems remain close together and visibly meet at the bouquet tie.
+        flowers.forEach((f, fi) => {
+            const s = CELL * (3.2 + Math.min(W,H) / 210) * f.scale * 2.85 * bloomBreath;
+            const stemEndX = bouquetBaseX + (fi - 1) * CELL * 0.42;
+            // Slender, tapered-looking stems with a dark edge, green body and
+            // fine warm highlight; subtle wind sway is offset per stem.
+            const stemSway = Math.sin(t * 0.78 + fi * 1.31) * s * 0.022;
+            const stemStartX = f.x + stemSway * 0.35;
+            const stemMidX = f.x + (stemEndX - f.x) * 0.62 + stemSway;
+            const stemFinalX = stemEndX + stemSway * 0.55;
+            const stemStartY = f.y + s * 0.28;
+            const stemFinalY = baseY + s * 0.46;
+            sceneCtx.lineCap = "round";
+            sceneCtx.lineJoin = "round";
+            sceneCtx.strokeStyle = "rgba(12,27,18,0.86)";
+            sceneCtx.lineWidth = Math.max(1.0, s * 0.026);
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(stemStartX, stemStartY);
+            sceneCtx.quadraticCurveTo(stemMidX, baseY - s * 0.10, stemFinalX, stemFinalY);
+            sceneCtx.stroke();
+            sceneCtx.strokeStyle = "#3e7950";
+            sceneCtx.lineWidth = Math.max(0.75, s * 0.016);
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(stemStartX, stemStartY);
+            sceneCtx.quadraticCurveTo(stemMidX, baseY - s * 0.10, stemFinalX, stemFinalY);
+            sceneCtx.stroke();
+            sceneCtx.strokeStyle = "rgba(174,220,142,0.72)";
+            sceneCtx.lineWidth = Math.max(0.45, s * 0.0055);
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(stemStartX - s * 0.006, stemStartY + s * 0.025);
+            sceneCtx.quadraticCurveTo(stemMidX - s * 0.012, baseY - s * 0.075, stemFinalX - s * 0.009, stemFinalY - s * 0.02);
+            sceneCtx.stroke();
+            // Tiny nodes along the stem add botanical texture in the ASCII pass.
+            for (let node = 1; node <= 5; node++) {
+                const u = node / 6;
+                const nx = stemStartX + (stemFinalX - stemStartX) * u + stemSway * 0.12;
+                const ny = stemStartY + (stemFinalY - stemStartY) * u;
+                sceneCtx.fillStyle = "rgba(151,195,113,0.52)";
+                sceneCtx.fillRect(nx - s * 0.012, ny, Math.max(0.55, s * 0.010), Math.max(0.55, s * 0.010));
+            }
+
+            // Leaves use the same diffuse, internally luminous shader language
+            // as the petals: sculpted silhouettes, layered green pigment,
+            // broad face-light, fine surface grain and a soft midrib.
+            for (let leaf = 0; leaf < 2; leaf++) {
+                const u = 0.46 + leaf * 0.20;
+                const lx = f.x + (stemEndX - f.x) * u + (leaf ? -1 : 1) * s * 0.19;
+                const ly = f.y + (baseY - f.y) * u;
+                const leafAngle = leaf ? -0.62 : 0.62;
+                const leafLen = s * (0.34 + (leaf === 0 ? 0.025 : 0));
+                const leafW = s * 0.115;
+
+                sceneCtx.save();
+                sceneCtx.translate(lx, ly);
+                sceneCtx.rotate(leafAngle);
+                const halfLeafW = leafW * 0.5;
+
+                // Slightly asymmetrical, pointed botanical leaf profile.
+                sceneCtx.beginPath();
+                sceneCtx.moveTo(0, 0);
+                sceneCtx.bezierCurveTo(halfLeafW * 0.55, leafLen * 0.20,
+                    halfLeafW * 1.22, leafLen * 0.66,
+                    0, leafLen);
+                sceneCtx.bezierCurveTo(-halfLeafW * 0.86, leafLen * 0.72,
+                    -halfLeafW * 1.12, leafLen * 0.30,
+                    0, 0);
+                sceneCtx.closePath();
+
+                const leafPigment = sceneCtx.createLinearGradient(-halfLeafW, leafLen * 0.12,
+                    halfLeafW * 0.85, leafLen * 0.92);
+                leafPigment.addColorStop(0, "rgba(15,48,28,0.96)");
+                leafPigment.addColorStop(0.20, "rgba(36,91,48,0.98)");
+                leafPigment.addColorStop(0.48, "rgba(83,139,69,0.98)");
+                leafPigment.addColorStop(0.70, "rgba(53,112,54,0.97)");
+                leafPigment.addColorStop(1, "rgba(17,48,29,0.94)");
+                sceneCtx.fillStyle = leafPigment;
+                sceneCtx.shadowColor = "rgba(105,190,105,0.48)";
+                sceneCtx.shadowBlur = Math.max(3, leafW * 0.24);
+                sceneCtx.fill();
+                sceneCtx.shadowBlur = 0;
+
+                // Diffused light blooms across the leaf face, not just its edge.
+                const leafGlow = sceneCtx.createRadialGradient(
+                    -halfLeafW * 0.18, leafLen * 0.42, leafW * 0.035,
+                    -halfLeafW * 0.18, leafLen * 0.42, leafLen * 0.56);
+                leafGlow.addColorStop(0, "rgba(204,246,164,0.38)");
+                leafGlow.addColorStop(0.34, "rgba(130,199,111,0.23)");
+                leafGlow.addColorStop(0.72, "rgba(66,133,70,0.10)");
+                leafGlow.addColorStop(1, "rgba(8,27,17,0.18)");
+                sceneCtx.fillStyle = leafGlow;
+                sceneCtx.fill();
+
+                // Fine, softly blended pixel-grain echoes the flower shader.
+                for (let grain = 0; grain < 72; grain++) {
+                    const gu = 0.08 + ((grain * 29) % 67) / 78;
+                    const across = Math.sin(grain * 2.17) * halfLeafW * (0.18 + gu * 0.55);
+                    const gy = leafLen * gu;
+                    const shimmer = 0.5 + 0.5 * Math.sin(t * (0.68 + (grain % 5) * 0.11) + grain * 1.43 + fi);
+                    sceneCtx.fillStyle = grain % 6 === 0
+                        ? `rgba(220,255,184,${0.045 + shimmer * 0.075})`
+                        : `rgba(100,175,94,${0.035 + shimmer * 0.055})`;
+                    const fleck = Math.max(0.55, leafW * (0.018 + (grain % 3) * 0.006));
+                    sceneCtx.fillRect(across, gy, fleck, fleck);
+                }
+
+                // Soft, narrow midrib with a restrained emissive highlight.
+                sceneCtx.globalAlpha = 0.58;
+                sceneCtx.strokeStyle = "rgba(190,238,145,0.72)";
+                sceneCtx.lineWidth = Math.max(0.65, leafW * 0.035);
+                sceneCtx.shadowColor = "rgba(155,225,125,0.62)";
+                sceneCtx.shadowBlur = Math.max(2, leafW * 0.12);
+                sceneCtx.beginPath();
+                sceneCtx.moveTo(0, leafLen * 0.035);
+                sceneCtx.quadraticCurveTo(halfLeafW * 0.10, leafLen * 0.48,
+                    0, leafLen * 0.94);
+                sceneCtx.stroke();
+                sceneCtx.restore();
+            }
+
+            // Each flower grows from a compact bud into a layered, organic silhouette.
+            const open = bloom;
+            if (f.kind === "sunflower") {
+                const petals = 24;
+                const petalLen = s * (0.12 + open * 0.40);
+                const petalWidth = s * (0.055 + open * 0.105);
+                // Two staggered rings give the sunflower a full, layered floral depth.
+                for (let pet = 0; pet < petals; pet++) {
+                    const angle = pet * Math.PI * 2 / petals - Math.PI / 2 + Math.PI / petals;
+                    const variedLen = petalLen * (0.91 + 0.09 * Math.sin(pet * 2.37));
+                    const rootR = s * (0.018 + open * 0.055);
+                    const px = f.x + Math.cos(angle) * rootR;
+                    const py = f.y + Math.sin(angle) * rootR;
+                    drawPetal(px, py, angle, variedLen, petalWidth,
+                        pet % 4 === 0 ? "#ffe78a" : (pet % 3 === 0 ? "#eebc39" : f.petal), 0.28, open);
+                }
+                // Inner ring of shorter petals overlaps the outer ring like a real flower.
+                for (let pet = 0; pet < 18; pet++) {
+                    const angle = pet * Math.PI * 2 / 18 - Math.PI / 2;
+                    drawPetal(f.x + Math.cos(angle) * s * 0.035,
+                        f.y + Math.sin(angle) * s * 0.035,
+                        angle, s * (0.09 + open * 0.29), s * (0.045 + open * 0.075),
+                        pet % 3 === 0 ? "#ffeaa0" : "#e8ad31", 0.34, open);
+                }
+                // Dark, textured seed disc with a subtle golden rim.
+                sceneCtx.fillStyle = "#5a3a20";
+                sceneCtx.beginPath(); sceneCtx.arc(f.x, f.y, s * (0.055 + open * 0.145), 0, Math.PI * 2); sceneCtx.fill();
+                sceneCtx.strokeStyle = "#c18a36";
+                sceneCtx.lineWidth = Math.max(1, s * 0.018);
+                sceneCtx.beginPath(); sceneCtx.arc(f.x, f.y, s * (0.065 + open * 0.145), 0, Math.PI * 2); sceneCtx.stroke();
+                if (open > 0.18) {
+                    for (let dot = 0; dot < 110; dot++) {
+                        const angle = dot * 2.399;
+                        const rr = s * 0.16 * open * Math.sqrt(dot / 110);
+                        sceneCtx.fillStyle = dot % 3 ? "#2a2018" : "#d7a34a";
+                        sceneCtx.fillRect(f.x + Math.cos(angle) * rr, f.y + Math.sin(angle) * rr,
+                            Math.max(1, s * 0.012), Math.max(1, s * 0.012));
+                    }
+                }
+            } else if (f.kind === "hydrangea") {
+                // Hydrangea is built from many miniature four-lobed florets, not dots.
+                const count = 34;
+                const clusterR = s * (0.025 + open * 0.31);
+                for (let pet = 0; pet < count; pet++) {
+                    const angle = pet * 2.399;
+                    const rr = clusterR * Math.sqrt(pet / count);
+                    const px = f.x + Math.cos(angle) * rr;
+                    const py = f.y + Math.sin(angle) * rr * 0.82;
+                    const floretR = s * (0.018 + open * 0.065);
+                    const palette = ["#718fe0", "#91adf4", "#536fc4", "#b5c8ff", "#879be8"];
+                    for (let lobe = 0; lobe < 4; lobe++) {
+                        const la = lobe * Math.PI / 2 + angle * 0.22;
+                        const lx = px + Math.cos(la) * floretR * 0.55;
+                        const ly = py + Math.sin(la) * floretR * 0.55;
+                        drawPetal(lx, ly, la, floretR * 1.15, floretR * 0.48,
+                            palette[(pet + lobe) % palette.length], 0.08, open);
+                    }
+                    sceneCtx.fillStyle = "#e9e8ff";
+                    sceneCtx.beginPath(); sceneCtx.arc(px, py, Math.max(1, floretR * 0.13), 0, Math.PI * 2); sceneCtx.fill();
+                }
+            } else {
+                // Orchid: broad, asymmetric petals and a distinct ruffled lip.
+                const angles = [-2.62, -1.72, -0.42, 0.72, 2.18];
+                const lengths = [0.78, 0.92, 1.00, 0.84, 0.76];
+                angles.forEach((angle, pi) => {
+                    const spread = s * (0.018 + open * 0.095);
+                    const rootX = f.x + Math.cos(angle) * spread;
+                    const rootY = f.y + Math.sin(angle) * spread;
+                    const length = s * (0.13 + open * 0.43) * lengths[pi];
+                    const width = s * (0.075 + open * 0.19) * (pi === 2 ? 1.15 : 1);
+                    drawPetal(rootX, rootY, angle, length, width,
+                        pi % 2 ? "#e85a73" : (pi === 2 ? "#d94a65" : f.petal), 0.42, open);
+                });
+                // Orchid's folded, sculptural lip.
+                sceneCtx.fillStyle = "#8f203e";
+                sceneCtx.beginPath();
+                sceneCtx.moveTo(f.x - s * 0.09 * open, f.y + s * 0.035 * open);
+                sceneCtx.bezierCurveTo(f.x - s * 0.16 * open, f.y + s * 0.16 * open,
+                    f.x + s * 0.02 * open, f.y + s * 0.23 * open,
+                    f.x + s * 0.13 * open, f.y + s * 0.10 * open);
+                sceneCtx.bezierCurveTo(f.x + s * 0.08 * open, f.y + s * 0.015 * open,
+                    f.x - s * 0.01 * open, f.y - s * 0.015 * open,
+                    f.x - s * 0.09 * open, f.y + s * 0.035 * open);
+                sceneCtx.fill();
+                sceneCtx.fillStyle = "#ffe3a8";
+                sceneCtx.beginPath(); sceneCtx.ellipse(f.x + s * 0.035 * open, f.y + s * 0.07 * open,
+                    s * (0.012 + open * 0.035), s * (0.018 + open * 0.045), -0.25, 0, Math.PI * 2); sceneCtx.fill();
+            }
+        });
+        // A small bouquet tie at the shared stem base.
+        sceneCtx.fillStyle = `rgba(184,92,83,${0.55 + bloom*0.35})`;
+        sceneCtx.beginPath();
+        sceneCtx.ellipse(bouquetBaseX, baseY + CELL*0.16, CELL*1.45, CELL*0.42, -0.12, 0, Math.PI*2);
+        sceneCtx.fill();
+        sceneCtx.restore();
+
+        // Water-like mirror beneath the flowers: reflection fades, ripples distort.
+        const waterY = H * 0.77;
+        const waterGrad = sceneCtx.createLinearGradient(0, waterY, 0, H);
+        waterGrad.addColorStop(0, "rgba(8,25,55,0.18)");
+        waterGrad.addColorStop(0.35, "rgba(17,49,91,0.62)");
+        waterGrad.addColorStop(1, "rgba(4,12,30,0.92)");
+        sceneCtx.fillStyle = waterGrad; sceneCtx.fillRect(0, waterY, W, H-waterY);
+        sceneCtx.save();
+        sceneCtx.globalAlpha = flowerFade * 0.48;
+        flowers.forEach((f, fi) => {
+            const mirrorY = waterY + (waterY - f.y) * 0.48;
+            const mirrorH = (baseY - f.y) * 0.45;
+            sceneCtx.save();
+            sceneCtx.translate(f.x, mirrorY);
+            sceneCtx.scale(1, -0.62);
+            sceneCtx.fillStyle = f.petal;
+            sceneCtx.beginPath(); sceneCtx.ellipse(0, 0, CELL*(4.1+fi), CELL*(2.5+fi*0.3), 0, 0, Math.PI*2); sceneCtx.fill();
+            sceneCtx.restore();
+        });
+        for (let ripple=0; ripple<18; ripple++) {
+            const yy=waterY+CELL*(1.2+ripple*0.72);
+            sceneCtx.strokeStyle=`rgba(${80+ripple*4},${135+ripple*3},${205+ripple*2},${0.10+0.18*Math.sin(t*2+ripple)})`;
+            sceneCtx.lineWidth=Math.max(1,CELL*0.07);
+            sceneCtx.beginPath(); sceneCtx.ellipse(W*0.5,yy,W*(0.10+ripple*0.018),CELL*(0.18+ripple*0.03),0,0,Math.PI*2); sceneCtx.stroke();
+        }
+        sceneCtx.restore();
+        return;
+    }
+    // Six rows contain 24 spaced bulbs in total; sequence every bulb, including the bottom row.
+    const lightCount = 24;
+    const litCount = lightsPhase
+        ? Math.floor(clamp(t / 5.4, 0, 1) * lightCount)
+        : (fallPhase || rollPhase ? lightCount : 0);
+
+    // Gradually lift the whole interior with a broad warm ambient field.
+    sceneCtx.fillStyle = "#09090b";
+    sceneCtx.fillRect(0, 0, W, H);
+    const illumination = clamp(litCount / lightCount, 0, 1);
+    const roomGlow = sceneCtx.createRadialGradient(W * 0.55, H * 0.52, 4, W * 0.55, H * 0.52, W * 0.86);
+    roomGlow.addColorStop(0, `rgba(155,102,55,${0.18 + illumination * 0.60})`);
+    roomGlow.addColorStop(0.32, `rgba(112,74,43,${0.12 + illumination * 0.46})`);
+    roomGlow.addColorStop(0.68, `rgba(66,54,42,${0.07 + illumination * 0.34})`);
+    roomGlow.addColorStop(1, `rgba(24,22,20,${0.04 + illumination * 0.20})`);
+    sceneCtx.fillStyle = roomGlow;
+    sceneCtx.fillRect(0, 0, W, H);
+
+    // Warm global fill and floor bounce ensure room details remain visible at the end.
+    sceneCtx.fillStyle = `rgba(112,78,48,${0.025 + illumination * 0.20})`;
+    sceneCtx.fillRect(0, 0, W, H);
+    const floorBounce = sceneCtx.createRadialGradient(W * 0.52, H * 0.78, 0, W * 0.52, H * 0.78, W * 0.62);
+    floorBounce.addColorStop(0, `rgba(190,102,48,${0.05 + illumination * 0.38})`);
+    floorBounce.addColorStop(1, "rgba(50,24,12,0)");
+    sceneCtx.fillStyle = floorBounce;
+    sceneCtx.fillRect(0, 0, W, H);
+
+    // Room structure: ceiling line, floor, softly lit window and fireplace edge.
+    sceneCtx.strokeStyle = `rgba(150,125,92,${0.10 + illumination * 0.34})`;
+    sceneCtx.lineWidth = Math.max(1, CELL * 0.07);
+    sceneCtx.beginPath();
+    sceneCtx.moveTo(W * 0.06, H * 0.12); sceneCtx.lineTo(W * 0.94, H * 0.12);
+    sceneCtx.moveTo(W * 0.06, H * 0.12); sceneCtx.lineTo(W * 0.06, H * 0.88);
+    sceneCtx.moveTo(W * 0.94, H * 0.12); sceneCtx.lineTo(W * 0.94, H * 0.88);
+    sceneCtx.moveTo(W * 0.04, H * 0.84); sceneCtx.lineTo(W * 0.96, H * 0.84);
+    sceneCtx.stroke();
+    sceneCtx.fillStyle = `rgba(28,35,48,${0.20 + illumination * 0.32})`;
+    sceneCtx.fillRect(W * 0.10, H * 0.18, W * 0.22, H * 0.24);
+    sceneCtx.strokeStyle = `rgba(145,130,110,${0.12 + illumination * 0.38})`;
+    sceneCtx.strokeRect(W * 0.10, H * 0.18, W * 0.22, H * 0.24);
+    sceneCtx.beginPath();
+    sceneCtx.moveTo(W * 0.21, H * 0.18); sceneCtx.lineTo(W * 0.21, H * 0.42);
+    sceneCtx.moveTo(W * 0.10, H * 0.30); sceneCtx.lineTo(W * 0.32, H * 0.30);
+    sceneCtx.stroke();
+
+    // Readable room furnishings: couch, side table, rug, and floorboards.
+    // Their values respond to the accumulated tree-light illumination.
+    const roomDetailAlpha = 0.10 + illumination * 0.48;
+    sceneCtx.fillStyle = `rgba(49,43,39,${0.16 + illumination * 0.28})`;
+    sceneCtx.fillRect(W * 0.12, H * 0.57, W * 0.25, H * 0.12);
+    sceneCtx.fillRect(W * 0.13, H * 0.53, W * 0.23, H * 0.07);
+    sceneCtx.fillRect(W * 0.14, H * 0.68, W * 0.035, H * 0.045);
+    sceneCtx.fillRect(W * 0.33, H * 0.68, W * 0.035, H * 0.045);
+    sceneCtx.strokeStyle = `rgba(173,143,105,${roomDetailAlpha})`;
+    sceneCtx.lineWidth = Math.max(1, CELL * 0.09);
+    sceneCtx.strokeRect(W * 0.12, H * 0.53, W * 0.25, H * 0.17);
+    sceneCtx.strokeRect(W * 0.39, H * 0.68, W * 0.15, H * 0.045);
+    sceneCtx.beginPath();
+    for (let k = 1; k <= 7; k++) {
+        const y = H * (0.84 + k * 0.018);
+        sceneCtx.moveTo(W * 0.06, y); sceneCtx.lineTo(W * 0.94, y);
+    }
+    sceneCtx.stroke();
+
+    const cx = W * 0.59;
+    const topY = H * 0.19;
+    const baseY = H * 0.79;
+    const treeH = baseY - topY;
+    const treeW = Math.min(W * 0.42, H * 0.40);
+
+    // A single cohesive evergreen silhouette, like the ASCII tree reference:
+    // dense foliage inside one natural cone, not stacked triangular tiers.
+    const reveal = impactPhase ? clamp(t / 0.85, 0, 1) : (revealPhase ? easeOut(t / 1.1) : 1);
+    sceneCtx.save();
+    sceneCtx.globalAlpha = 0.30 + reveal * 0.70;
+
+    const foliageR = Math.floor(10 + illumination * 42);
+    const foliageG = Math.floor(24 + illumination * 72);
+    const foliageB = Math.floor(12 + illumination * 34);
+    const foliageGradient = sceneCtx.createLinearGradient(cx - treeW * 0.45, topY, cx + treeW * 0.38, baseY);
+    foliageGradient.addColorStop(0, `rgba(${foliageR + 8},${foliageG + 10},${foliageB + 5},${0.70 + illumination * 0.25})`);
+    foliageGradient.addColorStop(0.55, `rgba(${foliageR},${foliageG},${foliageB},${0.74 + illumination * 0.22})`);
+    foliageGradient.addColorStop(1, `rgba(${Math.max(4, foliageR - 5)},${Math.max(10, foliageG - 12)},${Math.max(5, foliageB - 4)},${0.78 + illumination * 0.20})`);
+
+    // Softly curved sides keep the silhouette recognizably tree-shaped while
+    // avoiding the hard geometric appearance of polygon tiers.
+    sceneCtx.fillStyle = foliageGradient;
+    sceneCtx.beginPath();
+    sceneCtx.moveTo(cx, topY);
+    sceneCtx.bezierCurveTo(cx - treeW * 0.12, topY + treeH * 0.17, cx - treeW * 0.22, topY + treeH * 0.30, cx - treeW * 0.28, topY + treeH * 0.43);
+    sceneCtx.bezierCurveTo(cx - treeW * 0.34, topY + treeH * 0.57, cx - treeW * 0.43, baseY - treeH * 0.08, cx - treeW * 0.48, baseY);
+    sceneCtx.lineTo(cx + treeW * 0.48, baseY);
+    sceneCtx.bezierCurveTo(cx + treeW * 0.42, baseY - treeH * 0.08, cx + treeW * 0.34, topY + treeH * 0.57, cx + treeW * 0.28, topY + treeH * 0.43);
+    sceneCtx.bezierCurveTo(cx + treeW * 0.22, topY + treeH * 0.30, cx + treeW * 0.12, topY + treeH * 0.17, cx, topY);
+    sceneCtx.closePath();
+    sceneCtx.fill();
+
+    // Branch tiers are rendered as fine, irregular strokes inside the silhouette.
+    // Their spacing leaves negative space so the tree doesn't become noisy.
+    for (let row = 0; row < 72; row++) {
+        const v = row / 71;
+        const y = topY + treeH * (0.06 + v * 0.88);
+        const halfWidth = treeW * (0.025 + v * 0.43);
+        const branches = 3 + Math.floor(v * 5);
+        for (let k = 0; k < branches; k++) {
+            const u = (k / (branches - 1)) * 2 - 1;
+            const noise = Math.sin(row * 4.31 + k * 9.17) * treeW * 0.012;
+            const x = cx + u * halfWidth + noise;
+            const branchLen = treeW * (0.025 + v * 0.055) * (0.75 + Math.abs(Math.sin(row + k)) * 0.35);
+            const alpha = (0.12 + illumination * 0.25) * (0.45 + (1 - Math.abs(u)) * 0.55);
+            sceneCtx.strokeStyle = `rgba(${Math.min(255, foliageR + 18)},${Math.min(255, foliageG + 26)},${Math.min(255, foliageB + 12)},${alpha})`;
+            sceneCtx.lineWidth = Math.max(0.65, CELL * 0.045);
+            sceneCtx.beginPath();
+            sceneCtx.moveTo(x - branchLen * 0.5, y + treeH * 0.006);
+            sceneCtx.lineTo(x + branchLen * 0.5, y - treeH * 0.012);
+            sceneCtx.stroke();
+        }
+    }
+
+    // Subtle trunk.
+    sceneCtx.fillStyle = `rgba(54,35,22,${0.38 + illumination * 0.48})`;
+    sceneCtx.fillRect(cx - treeW * 0.045, baseY - treeH * 0.055, treeW * 0.09, treeH * 0.075);
+    sceneCtx.restore();
+
+    // Sparse, evenly distributed bulbs: 4 per row across 6 rows (24 total).
+    // Each bulb has breathing room and lights in a top-to-bottom sequence.
+    const bulbPositions = [];
+    for (let row = 0; row < 6; row++) {
+        const rowY = topY + treeH * (0.16 + row * 0.135);
+        const half = treeW * (0.07 + row * 0.068);
+        const count = 4;
+        for (let j = 0; j < count; j++) {
+            const x = cx - half + (2 * half * j / (count - 1));
+            const stagger = ((j % 2) ? 1 : -1) * treeH * 0.009;
+            bulbPositions.push({ x, y: rowY + stagger + Math.sin(j * 1.4 + row) * treeH * 0.006 });
+        }
+    }
+    // Bulb positions were generated above with wider spacing.
+    const colors = ["#ffd36e", "#ff7b83", "#79d8ff", "#bba0ff", "#a7e89a"];
+    bulbPositions.slice(0, lightCount).forEach((b, i) => {
+        const isLit = i < litCount;
+        const flicker = 0.88 + Math.sin(state.time * 5.5 + i * 1.9) * 0.12;
+        const col = colors[i % colors.length];
+        if (isLit) {
+            const glow = sceneCtx.createRadialGradient(b.x, b.y, 0, b.x, b.y, CELL * 2.7);
+            glow.addColorStop(0, col + "cc");
+            glow.addColorStop(1, col + "00");
+            sceneCtx.fillStyle = glow;
+            sceneCtx.beginPath(); sceneCtx.arc(b.x, b.y, CELL * 2.7, 0, Math.PI * 2); sceneCtx.fill();
+        }
+        sceneCtx.fillStyle = isLit ? col : "rgba(75,76,64,0.45)";
+        sceneCtx.beginPath(); sceneCtx.arc(b.x, b.y, CELL * (isLit ? 0.36 * flicker : 0.25), 0, Math.PI * 2); sceneCtx.fill();
+    });
+
+    // Each active bulb casts a broad local pool of colored light. The pools
+    // overlap as more bulbs ignite, gradually revealing the room around the tree.
+    bulbPositions.slice(0, litCount).forEach((b, i) => {
+        const col = colors[i % colors.length];
+        const spillRadius = Math.max(CELL * 11, W * 0.16);
+        const spill = sceneCtx.createRadialGradient(b.x, b.y, 0, b.x, b.y, spillRadius);
+        spill.addColorStop(0, col + "38");
+        spill.addColorStop(0.32, col + "24");
+        spill.addColorStop(0.68, col + "10");
+        spill.addColorStop(1, col + "00");
+        sceneCtx.fillStyle = spill;
+        sceneCtx.beginPath();
+        sceneCtx.arc(b.x, b.y, spillRadius, 0, Math.PI * 2);
+        sceneCtx.fill();
+    });
+
+    // The whole room receives a soft warm bounce as the string reaches full brightness.
+    if (illumination > 0) {
+        const bounce = sceneCtx.createRadialGradient(cx, baseY - treeH * 0.22, 0, cx, baseY - treeH * 0.22, W * 0.48);
+        bounce.addColorStop(0, `rgba(255,196,105,${illumination * 0.12})`);
+        bounce.addColorStop(1, "rgba(255,196,105,0)");
+        sceneCtx.fillStyle = bounce;
+        sceneCtx.fillRect(0, 0, W, H);
+    }
+
+    // Top ornament: fixed on the tree until the lights finish; then it drops and rolls.
+    const orbStartX = cx;
+    const orbStartY = topY - treeH * 0.025;
+    let orbX = orbStartX, orbY = orbStartY, orbScale = 1;
+    if (fallPhase) {
+        const q = easeInOut(clamp(t / 1.45, 0, 1));
+        orbX = lerp(orbStartX, cx - treeW * 0.12, q);
+        orbY = lerp(orbStartY, baseY - treeH * 0.02, q);
+        orbScale = 1 + q * 0.16;
+    } else if (rollPhase) {
+        const q = easeOut(clamp(t / 2.7, 0, 1));
+        orbX = lerp(cx - treeW * 0.12, W * 0.34, q);
+        orbY = baseY - treeH * 0.015 + Math.sin(t * 12) * CELL * 0.13;
+        orbScale = 1.16;
+    }
+    if (!(fallPhase && t > 1.45) && !(rollPhase && t > 2.7)) {
+        const radius = CELL * 1.25 * orbScale;
+        const orbGlow = sceneCtx.createRadialGradient(orbX, orbY, 0, orbX, orbY, radius * 4.4);
+        orbGlow.addColorStop(0, "rgba(255,224,130,0.95)");
+        orbGlow.addColorStop(0.25, "rgba(255,190,76,0.48)");
+        orbGlow.addColorStop(1, "rgba(255,173,48,0)");
+        sceneCtx.fillStyle = orbGlow;
+        sceneCtx.beginPath(); sceneCtx.arc(orbX, orbY, radius * 4.4, 0, Math.PI * 2); sceneCtx.fill();
+        const orbGrad = sceneCtx.createRadialGradient(orbX - radius * 0.35, orbY - radius * 0.4, 0, orbX, orbY, radius);
+        orbGrad.addColorStop(0, "#fff8d4"); orbGrad.addColorStop(0.45, "#ffd46a"); orbGrad.addColorStop(1, "#b76a20");
+        sceneCtx.fillStyle = orbGrad;
+        sceneCtx.beginPath(); sceneCtx.arc(orbX, orbY, radius, 0, Math.PI * 2); sceneCtx.fill();
+        sceneCtx.strokeStyle = "rgba(255,245,190,0.7)";
+        sceneCtx.lineWidth = Math.max(1, CELL * 0.06);
+        sceneCtx.beginPath(); sceneCtx.arc(orbX, orbY, radius * 0.78, 0, Math.PI * 2); sceneCtx.stroke();
+    }
+
+    // Impact burst: the projectile's glow blooms at the tree, then resolves into bulbs.
+    if (impactPhase) {
+        const q = clamp(t / 0.9, 0, 1);
+        const burstR = CELL * (2 + q * 18);
+        sceneCtx.strokeStyle = `rgba(255,218,130,${1 - q})`;
+        sceneCtx.lineWidth = CELL * (0.16 + (1 - q) * 0.28);
+        sceneCtx.beginPath(); sceneCtx.arc(cx, topY + treeH * 0.34, burstR, 0, Math.PI * 2); sceneCtx.stroke();
+        for (let i = 0; i < 48; i++) {
+            const a = i * Math.PI * 2 / 48;
+            const r = burstR * (0.55 + ((i * 7) % 11) / 16);
+            const sx = cx + Math.cos(a) * r;
+            const sy = topY + treeH * 0.34 + Math.sin(a) * r;
+            sceneCtx.fillStyle = `rgba(255,${190 + (i % 3) * 20},${90 + (i % 4) * 25},${1 - q})`;
+            sceneCtx.fillRect(sx, sy, CELL * 0.18, CELL * 0.18);
+        }
+    }
+}
+
+/* Dense color-ASCII rendering for the Christmas room.
+   Render the room composition to an offscreen surface, then convert every
+   sampled cell into a colored glyph. This keeps the room, tree silhouette,
+   lights, glow, and ornament in one cohesive ASCII visual language. */
+const christmasAsciiCanvas = document.createElement("canvas");
+const christmasAsciiCtx = christmasAsciiCanvas.getContext("2d", { willReadFrequently: true });
+
+function drawChristmasRoomAscii() {
+    christmasAsciiCanvas.width = Math.max(1, Math.floor(W));
+    christmasAsciiCanvas.height = Math.max(1, Math.floor(H));
+    drawChristmasRoom(christmasAsciiCtx);
+
+    const image = christmasAsciiCtx.getImageData(0, 0, christmasAsciiCanvas.width, christmasAsciiCanvas.height);
+    const pixels = image.data;
+
+    // Tight cells produce the high-density, stippled ASCII fidelity in the references.
+    const cellW = Math.max(3.6, Math.min(5.1, W / 150));
+    const cellH = cellW * 1.32;
+    const cols = Math.ceil(W / cellW);
+    const rows = Math.ceil(H / cellH);
+    const ramp = " .,:;'`-_=+~!*^/\\\\|()[]{}<>?abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&@";
+    const fontSize = cellH * 0.92;
+
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.fillStyle = "#030407";
+    ctx.fillRect(0, 0, W, H);
+    ctx.font = `${fontSize}px monospace`;
+    ctx.textBaseline = "top";
+
+    for (let gy = 0; gy < rows; gy++) {
+        const sy = Math.min(H - 1, Math.floor((gy + 0.5) * cellH));
+        for (let gx = 0; gx < cols; gx++) {
+            const sx = Math.min(W - 1, Math.floor((gx + 0.5) * cellW));
+            const idx = (sy * christmasAsciiCanvas.width + sx) * 4;
+            const r = pixels[idx], g = pixels[idx + 1], b = pixels[idx + 2], a = pixels[idx + 3];
+            if (a < 8) continue;
+            const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+            if (lum < 0.012) continue;
+
+            // Keep dark surfaces readable while retaining a dense glyph texture;
+            // brighter samples use heavier characters and more saturated RGB.
+            const level = Math.max(0, Math.min(ramp.length - 1, Math.floor(Math.pow(lum, 0.58) * (ramp.length - 1))));
+            const glyph = ramp[level];
+            const brightness = Math.min(1, 0.42 + lum * 1.38);
+            ctx.fillStyle = `rgba(${Math.round(r * brightness)},${Math.round(g * brightness)},${Math.round(b * brightness)},${Math.min(1, a / 255)})`;
+            ctx.fillText(glyph, gx * cellW, gy * cellH);
+        }
+    }
+    ctx.restore();
+}
+
+/* =========================================================
+   FINAL FLOWER NOTE — SMOOTH TYPEWRITER + CACHED ASCII PAPER
+========================================================= */
+let flowerNoteAsciiCache = null;
+let flowerNoteCacheKey = "";
+
+const flowerNoteText = `Merry christmas pieckk,
+
+Before this year ends , this is a reminder that you kicked ass this year , and you are a gift to humanity , yess your presence is one of the best gifts ever. You should be proud of yourself for the strides you have taken this year , Because I am soo proud of you, and I know you will kick ass next year too , christmas is just a bahana to tell you how great you have been doing and that you are appreciated and loved everyday .
+
+Thank you for being you everyday day in and day out , and let me tell you its damn nice that you exist, and yk you can fall a little , lose your way , its not necessary to win everyday but at the end of each day you'll have people looking out for you , and I've always got your back. So chin up champ you got everything in your camp .
+I know the days will change , the number will go from 6-7 but you got it and I believe that.
+
+Too long.. Happy happy always .. miss you..Love you .. I'll see you tomorrow`;
+
+function drawFlowerNoteTypewriter() {
+    if (state.phase !== "flowerReveal") return;
+
+    // 65 chars/sec: brisk enough to feel animated, but readable as the message unfolds.
+    // Delta-time based progression keeps the reveal independent of frame rate.
+    const revealCount = Math.min(flowerNoteText.length, Math.floor(state.phaseTime * 65));
+    const visibleText = flowerNoteText.slice(0, revealCount);
+
+    const paperSize = Math.min(W * 0.30, H * 0.265);
+    const panelW = paperSize, panelH = paperSize;
+    const panelX = (W - panelW) * 0.5;
+    const panelY = Math.min(H * 0.715, H - panelH - H * 0.018);
+    const padX = Math.max(8, paperSize * 0.045);
+    const padY = Math.max(10, paperSize * 0.055);
+    const fontSize = Math.max(16, Math.min(21, paperSize * 0.071));
+    const lineHeight = fontSize * 1.22;
+    const tapeW = panelW * 0.30;
+    const tapeH = Math.max(12, paperSize * 0.075);
+    const tapeX = panelX + (panelW - tapeW) * 0.5;
+    const tapeY = panelY - tapeH * 0.43;
+
+    // Generate the paper/tape ASCII only once per viewport size. The old version
+    // rasterized and scanned the entire viewport every frame, causing severe stutter.
+    const cacheKey = `${Math.round(panelW)}:${Math.round(panelH)}:${DPR}`;
+    if (!flowerNoteAsciiCache || flowerNoteCacheKey !== cacheKey) {
+        flowerNoteCacheKey = cacheKey;
+        const paperCanvas = document.createElement("canvas");
+        paperCanvas.width = Math.max(1, Math.ceil(panelW * DPR));
+        paperCanvas.height = Math.max(1, Math.ceil(panelH * DPR));
+        const pc = paperCanvas.getContext("2d", { willReadFrequently: true });
+        pc.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+        // Warm paper surface with restrained fibers and irregular edges.
+        pc.fillStyle = "#e9e2d4";
+        pc.fillRect(0, 0, panelW, panelH);
+        const paperGrad = pc.createLinearGradient(0, 0, panelW, panelH);
+        paperGrad.addColorStop(0, "#f3eee4");
+        paperGrad.addColorStop(0.52, "#e9e2d4");
+        paperGrad.addColorStop(1, "#dcd3c3");
+        pc.fillStyle = paperGrad;
+        pc.fillRect(0, 0, panelW, panelH);
+        for (let i = 0; i < Math.floor(panelW * panelH / 22); i++) {
+            const x = (i * 73.17) % panelW;
+            const y = (i * 41.73) % panelH;
+            pc.fillStyle = i % 3 === 0 ? "rgba(112,92,67,0.045)" : "rgba(255,255,255,0.055)";
+            pc.fillRect(x, y, 0.8 + (i % 3) * 0.3, 0.65);
+        }
+        pc.strokeStyle = "rgba(112,96,73,0.3)";
+        pc.lineWidth = 0.8;
+        pc.strokeRect(0.6, 0.6, panelW - 1.2, panelH - 1.2);
+        pc.strokeStyle = "rgba(255,255,255,0.24)";
+        pc.strokeRect(4, 4, panelW - 8, panelH - 8);
+
+        // Convert just the small note area to ASCII, not the full-screen canvas.
+        const data = pc.getImageData(0, 0, paperCanvas.width, paperCanvas.height).data;
+        const cellW = 4.15, cellH = 5.15;
+        const cols = Math.ceil(panelW / cellW), rows = Math.ceil(panelH / cellH);
+        const ramp = " .,:;-=+*^!|/\\()[]{}<>abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&@";
+        const asciiCanvas = document.createElement("canvas");
+        asciiCanvas.width = Math.max(1, Math.ceil(panelW * DPR));
+        asciiCanvas.height = Math.max(1, Math.ceil(panelH * DPR));
+        const ac = asciiCanvas.getContext("2d");
+        ac.setTransform(DPR, 0, 0, DPR, 0, 0);
+        // ASCII is the paper's actual surface treatment: retain a warm parchment
+        // tint, but make the glyph grid clearly visible instead of nearly solid.
+        const asciiPaperGrad = ac.createLinearGradient(0, 0, panelW, panelH);
+        asciiPaperGrad.addColorStop(0, "#e9e1d2");
+        asciiPaperGrad.addColorStop(0.50, "#ded5c5");
+        asciiPaperGrad.addColorStop(1, "#d4c9b7");
+        ac.fillStyle = asciiPaperGrad;
+        ac.fillRect(0, 0, panelW, panelH);
+        // A slightly larger, compact monospace lattice reads as ASCII while
+        // avoiding the dense pixel-noise effect that obscured the letter.
+        const paperRamp = "@%#*+=-:. ";
+        ac.font = `bold ${cellH * 1.02}px monospace`;
+        ac.textBaseline = "top";
+        for (let gy = 0; gy < rows; gy++) {
+            const sy = Math.min(paperCanvas.height - 1, Math.floor((gy + 0.5) * cellH * DPR));
+            for (let gx = 0; gx < cols; gx++) {
+                const sx = Math.min(paperCanvas.width - 1, Math.floor((gx + 0.5) * cellW * DPR));
+                const idx = (sy * paperCanvas.width + sx) * 4;
+                const r = data[idx], g = data[idx + 1], b = data[idx + 2], a = data[idx + 3];
+                if (a < 10) continue;
+                const lum = (0.2126*r + 0.7152*g + 0.0722*b) / 255;
+                const level = Math.max(0, Math.min(paperRamp.length - 1,
+                    Math.floor((1 - Math.pow(lum, 0.86)) * (paperRamp.length - 1))));
+                // Moderate sepia contrast: clearly ASCII-textured paper, but
+                // deliberately quieter than the foreground message ink.
+                const glyphTone = 82 + Math.round(lum * 54);
+                const glyphAlpha = 0.20 + (1 - lum) * 0.12;
+                ac.fillStyle = `rgba(${glyphTone + 22},${glyphTone + 12},${glyphTone},${glyphAlpha})`;
+                ac.fillText(paperRamp[level], gx * cellW, gy * cellH);
+            }
+        }
+        flowerNoteAsciiCache = asciiCanvas;
+    }
+
+    // Soft shadow beneath the cached ASCII paper; draw it at the correct small size.
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.shadowColor = "rgba(0,0,0,0.58)";
+    ctx.shadowBlur = Math.max(7, W * 0.012);
+    ctx.shadowOffsetY = Math.max(3, H * 0.004);
+    // Slightly irregular paper silhouette; clip the ASCII texture to this edge.
+    // Clean square silhouette: ASCII texture is clipped to a stable paper edge.
+    ctx.beginPath();
+    ctx.rect(panelX, panelY, panelW, panelH);
+    ctx.clip();
+    ctx.drawImage(flowerNoteAsciiCache, panelX, panelY, panelW, panelH);
+    ctx.restore();
+
+    // Add a visible translucent washi tape strip over the paper's top edge.
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.shadowColor = "rgba(0,0,0,0.28)";
+    ctx.shadowBlur = 3;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = "rgba(218,210,194,0.98)";
+    ctx.beginPath();
+    ctx.moveTo(tapeX + 2, tapeY + 1);
+    ctx.lineTo(tapeX + tapeW - 3, tapeY);
+    ctx.lineTo(tapeX + tapeW - 1, tapeY + tapeH * 0.18);
+    ctx.lineTo(tapeX + tapeW - 2, tapeY + tapeH * 0.82);
+    ctx.lineTo(tapeX + tapeW - 5, tapeY + tapeH);
+    ctx.lineTo(tapeX + 3, tapeY + tapeH - 1);
+    ctx.lineTo(tapeX + 1, tapeY + tapeH * 0.76);
+    ctx.lineTo(tapeX, tapeY + tapeH * 0.24);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    const overlayTapeGrad = ctx.createLinearGradient(tapeX, tapeY, tapeX, tapeY + tapeH);
+    overlayTapeGrad.addColorStop(0, "rgba(255,255,255,0.42)");
+    overlayTapeGrad.addColorStop(0.48, "rgba(255,255,255,0.18)");
+    overlayTapeGrad.addColorStop(1, "rgba(120,108,90,0.26)");
+    ctx.fillStyle = overlayTapeGrad;
+    ctx.fillRect(tapeX + 2, tapeY + 2, tapeW - 4, tapeH - 4);
+    // Fine tape grain, very subtle.
+    ctx.strokeStyle = "rgba(95,85,72,0.10)";
+    ctx.lineWidth = 0.55;
+    for (let k = 0; k < 5; k++) {
+        const yy = tapeY + tapeH * (0.18 + k * 0.14);
+        ctx.beginPath();
+        ctx.moveTo(tapeX + 4, yy);
+        ctx.lineTo(tapeX + tapeW - 4, yy + 0.25);
+        ctx.stroke();
+    }
+    ctx.restore();
+
+    // Render the letter as crisp, dark text over the ASCII paper.
+    // The note is intentionally small; long content auto-scrolls upward
+    // within the paper instead of shrinking to an unreadable font.
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const textLeft = panelX + padX;
+    const textTop = panelY + padY;
+    const maxTextW = panelW - padX * 2;
+    const maxLines = Math.max(1, Math.floor((panelH - padY * 2) / lineHeight));
+
+    ctx.beginPath();
+    ctx.rect(textLeft, textTop, maxTextW, panelH - padY * 2);
+    ctx.clip();
+
+    ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+
+    // Render letterforms as opaque ink; no translucent veil is laid over the paper.
+    // This keeps the paper ASCII visible while ensuring the message itself stays crisp.
+    ctx.fillStyle = "#17130f";
+    ctx.shadowColor = "transparent";
+    ctx.shadowBlur = 0;
+
+    const wrappedLines = [];
+    for (const paragraph of visibleText.split("\n")) {
+        if (paragraph.length === 0) {
+            wrappedLines.push(" ");
+            continue;
+        }
+        const words = paragraph.trim().split(/\s+/);
+        let line = "";
+        for (const word of words) {
+            const candidate = line ? `${line} ${word}` : word;
+            if (ctx.measureText(candidate).width <= maxTextW) {
+                line = candidate;
+            } else {
+                if (line) wrappedLines.push(line);
+                // Break exceptionally long tokens safely rather than clipping them.
+                let token = word;
+                while (ctx.measureText(token).width > maxTextW && token.length > 1) {
+                    let splitAt = token.length - 1;
+                    while (splitAt > 1 && ctx.measureText(token.slice(0, splitAt)).width > maxTextW) splitAt--;
+                    wrappedLines.push(token.slice(0, splitAt));
+                    token = token.slice(splitAt);
+                }
+                line = token;
+            }
+        }
+        if (line) wrappedLines.push(line);
+    }
+
+    // Auto-scroll to the newest typed lines. The text itself is never reduced
+    // in size and continues to reveal from the beginning at the typewriter pace.
+    const firstVisibleLine = Math.max(0, wrappedLines.length - maxLines);
+    const visibleLines = wrappedLines.slice(firstVisibleLine, firstVisibleLine + maxLines);
+
+    visibleLines.forEach((line, i) => {
+        ctx.fillText(line, textLeft, textTop + i * lineHeight);
+    });
+
+    if (revealCount < flowerNoteText.length && Math.floor(state.phaseTime * 8) % 2 === 0) {
+        const lastLine = visibleLines[visibleLines.length - 1] || "";
+        const cursorX = textLeft + ctx.measureText(lastLine).width + 2;
+        const cursorY = textTop + Math.max(0, visibleLines.length - 1) * lineHeight;
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "#17130f";
+        ctx.fillRect(Math.min(cursorX, panelX + panelW - padX - 3), cursorY + 1, 2, fontSize);
+    }
+    ctx.restore();
+}
+
+/* =========================================================
+   PHASE MANAGEMENT
+========================================================= */
+
+function changePhase(phase) {
+
+    state.phase = phase;
+
+    state.phaseTime = 0;
+}
+
+/* =========================================================
+   PHASE UPDATE
+========================================================= */
+
+function updatePhases(dt) {
+
+    state.phaseTime += dt;
+
+    // ASSEMBLY
+    if (state.phase === "assemble") {
+
+        if (state.phaseTime >= 3) {
+
+            changePhase("float");
+        }
+    }
+
+    // FLOAT
+    else if (state.phase === "float") {
+
+        if (state.phaseTime >= 3) {
+
+            changePhase("tilt");
+        }
+    }
+
+    // TILT
+    else if (state.phase === "tilt") {
+
+        if (state.phaseTime >= 1) {
+
+            changePhase("chamber");
+        }
+    }
+
+    // CHAMBER OPEN
+    else if (state.phase === "chamber") {
+
+        if (state.phaseTime >= 1.7) {
+
+            changePhase("close");
+        }
+    }
+
+    // CHAMBER CLOSE
+    else if (state.phase === "close") {
+
+        if (state.phaseTime >= .8) {
+
+            changePhase("ready");
+        }
+    }
+
+    // BLANK ROUND: fake recoil and spin the cylinder, then return to click-ready.
+    else if (state.phase === "fakeFire") {
+        if (state.phaseTime >= 0.38) {
+            state.cylinderAngle += Math.PI * 2.15;
+            state.cylinderAngle %= Math.PI * 2;
+            changePhase("ready");
+        }
+    }
+
+    // FIRE
+    else if (state.phase === "fire") {
+
+        if (state.phaseTime >= .35) {
+
+            state.flightTime = 0;
+
+            // Start at the revolver muzzle, transformed to its bottom-right pose.
+            const unit = CELL * 6.2;
+            const muzzleLocalX = 3.38 * unit;
+            const muzzleLocalY = 0.38 * unit;
+            const muzzleLocalZ = 0;
+            const yaw = 0.72 + 0.10;
+            const pitch = 0.55;
+            const screenRoll = -0.20;
+
+            const muzzleYawX = muzzleLocalX * Math.cos(yaw) - muzzleLocalZ * Math.sin(yaw);
+            const muzzleYawZ = muzzleLocalX * Math.sin(yaw) + muzzleLocalZ * Math.cos(yaw);
+            const muzzlePitchY = muzzleLocalY * Math.cos(pitch) - muzzleYawZ * Math.sin(pitch);
+            const muzzlePitchZ = muzzleLocalY * Math.sin(pitch) + muzzleYawZ * Math.cos(pitch);
+
+            projectile.x = muzzlePitchY * Math.cos(screenRoll) - muzzleYawX * Math.sin(screenRoll) + W * 0.22;
+            projectile.y = muzzlePitchY * Math.sin(screenRoll) + muzzleYawX * Math.cos(screenRoll) - H * 0.22;
+            projectile.z = muzzlePitchZ;
+
+            // Begin with the camera offset from the round so it appears to leave
+            // the muzzle area; camera tracking and zoom pull it toward screen centre.
+            cameraX = 0;
+            cameraY = 0;
+            cameraZ = projectile.z + CELL * 4.8;
+            cameraZoom = 1;
+
+            changePhase("flight");
+        }
+    }
+
+    // PROJECTILE FLIGHT
+    else if (state.phase === "flight") {
+
+        // Use the phase clock for the flight sequence. This clock is advanced
+        // centrally by updatePhases(), so the transition cannot stall on a
+        // separate projectile timer.
+        const flightDuration = 3.2;
+        const progress = clamp(state.phaseTime / flightDuration, 0, 1);
+
+        // Strong forward motion from the muzzle, easing as the round reaches centre.
+        if (progress < 1) {
+            const travelSpeed = CELL * (10.0 + progress * 8.0);
+            projectile.z -= dt * travelSpeed;
+            projectile.x += (W * 0.22 - projectile.x) * (1 - Math.exp(-dt * 0.55));
+            projectile.y += (-H * 0.22 - projectile.y) * (1 - Math.exp(-dt * 0.55));
+        }
+
+        // Trail tapers as the round approaches its centre-frame close-up.
+        const trailCount = Math.round(14 * (1 - progress * 0.55));
+        for (let i = 0; i < trailCount; i++) createTrailParticle();
+        updateTrailParticles(dt);
+
+        // Camera tracks the projectile and zooms in simultaneously.
+        const follow = 1 - Math.exp(-dt * (2.8 + progress * 2.2));
+        cameraX = lerp(cameraX, projectile.x, follow);
+        cameraY = lerp(cameraY, projectile.y, follow);
+        cameraZ = lerp(cameraZ, projectile.z + CELL * lerp(4.8, 2.0, progress), follow);
+        cameraZoom = lerp(cameraZoom, lerp(1.0, 2.65, easeInOut(progress)), 1 - Math.exp(-dt * 2.4));
+
+        // Close on the bullet at screen centre, then its glow bursts into the tree scene.
+        if (state.phaseTime >= flightDuration) {
+            // Hand off directly into the visible room/tree sequence.
+            trails.length = 0;
+            cameraX = 0;
+            cameraY = 0;
+            cameraZ = 0;
+            cameraZoom = 1;
+            changePhase("impact");
+        }
+    }
+    else if (state.phase === "impact") {
+        if (state.phaseTime >= 0.95) changePhase("treeReveal");
+    }
+    else if (state.phase === "treeReveal") {
+        if (state.phaseTime >= 1.15) changePhase("treeLights");
+    }
+    else if (state.phase === "treeLights") {
+        if (state.phaseTime >= 5.55) changePhase("ornamentFall");
+    }
+    else if (state.phase === "ornamentFall") {
+        if (state.phaseTime >= 1.5) changePhase("ornamentRoll");
+    }
+    else if (state.phase === "ornamentRoll") {
+        // Once the ornament has rolled to its resting point, zoom into it
+        // and transition to the floral reveal.
+        if (state.phaseTime >= 2.75) changePhase("flowerReveal");
+    }
+    else if (state.phase === "flowerReveal") {
+        // Wait until the typewriter finishes, then hold the complete note briefly.
+        const fullMessageTime = flowerNoteText.length / 65;
+        if (state.phaseTime >= fullMessageTime + 1.45) changePhase("flowerCollapse");
+    }
+    else if (state.phase === "flowerCollapse") {
+        if (state.phaseTime >= 1.25) changePhase("moonLoop");
+    }
+    else if (state.phase === "moonLoop") {
+        // Intentionally infinite, slow ocean/moon closing loop.
+    }
+}
+/* =========================================================
+   INPUT HANDLING
+========================================================= */
+
+function handleInput() {
+
+    // BELL STAGE
+    if (state.phase === "bell") {
+
+        if (state.broken) return;
+
+        state.touches++;
+
+        state.excitement = Math.min(
+            1,
+            state.touches / state.maxTouches
+        );
+
+        if (!state.started) {
+
+            summonKitten();
+        }
+
+        state.bellVelocity +=
+            random(-1, 1) * (2 + state.excitement * 6);
+
+        if (state.touches % 3 === 0) {
+
+            state.catTargetX =
+                W / 2 + random(-CELL * 8, CELL * 8);
+
+            state.catTargetY =
+                H * .62 + random(-CELL * 2, CELL * 2);
+
+            state.catDirection =
+                state.catTargetX < W / 2 ? -1 : 1;
+        }
+
+        // Break at 24 touches
+        if (state.touches >= state.maxTouches) {
+
+            state.broken = true;
+
+            createFragments();
+
+            createWeaponFragments();
+
+            changePhase("assemble");
+        }
+
+        return;
+    }
+
+    // REVOLVER READY: each click triggers a round. Blank rounds fake-fire
+    // and spin the cylinder; a live round launches the projectile sequence.
+    if (state.phase === "ready") {
+        state.fireInputs++;
+
+        const blankRound = state.blanksSinceLive < 3 && Math.random() < 0.72;
+        if (blankRound) {
+            state.blanksSinceLive++;
+            state.cylinderSpinStart = state.cylinderAngle;
+            changePhase("fakeFire");
+        } else {
+            state.blanksSinceLive = 0;
+            changePhase("fire");
+        }
+        return;
+    }
+}
+
+/* =========================================================
+   POINTER INPUT
+========================================================= */
+
+canvas.addEventListener("pointerdown", event => {
+
+    event.preventDefault();
+
+    handleInput();
+
+}, { passive: false });
+
+window.addEventListener("keydown", event => {
+
+    if (event.code === "Space" || event.code === "Enter") {
+
+        event.preventDefault();
+
+        handleInput();
+    }
+});
+
+/* =========================================================
+   USER INTERFACE
+========================================================= */
+
+function drawInterface() {
+
+    ctx.font = `${CELL * .75}px monospace`;
+
+    ctx.fillStyle = "rgba(200,200,200,0.45)";
+
+    ctx.textBaseline = "middle";
+
+    ctx.textAlign = "left";
+
+    let title = "A LITTLE CHRISTMAS BELL";
+
+    if (state.phase !== "bell") {
+
+        title = "AN EXPERIMENT IN MOTION";
+    }
+
+    ctx.fillText(
+        title,
+        CELL * 2,
+        CELL * 2.5
+    );
+
+    ctx.textAlign = "right";
+
+    let message = "";
+
+    if (state.phase === "bell") {
+
+        message = state.started
+            ? "KEEP PLAYING"
+            : "TOUCH TO BEGIN";
+    }
+
+    else if (state.phase === "assemble") {
+
+        message = "REASSEMBLING";
+    }
+
+    else if (state.phase === "ready") {
+        message = "TAP TO FIRE";
+    }
+
+    else if (state.phase === "fakeFire") {
+        message = "BLANK ROUND";
+    }
+
+    else if (state.phase === "fire") {
+        message = "FIRING";
+    }
+
+    else if (state.phase === "flight") {
+        message = "FOLLOWING THE LIGHT";
+    }
+    else if (["impact", "treeReveal", "treeLights"].includes(state.phase)) {
+        message = "LIGHTS OF CHRISTMAS";
+    }
+    else if (["ornamentFall", "ornamentRoll", "flowerReveal", "flowerCollapse", "moonLoop"].includes(state.phase)) {
+        message = "A LITTLE LIGHT ROLLS ON";
+    }
+
+    ctx.fillText(
+        message,
+        W - CELL * 2,
+        H - CELL * 2.5
+    );
+
+    if (state.phase === "bell") {
+
+        ctx.textAlign = "left";
+
+        ctx.fillText(
+            `INTERACTIONS: ${state.touches}/${state.maxTouches}`,
+            CELL * 2,
+            H - CELL * 2.5
+        );
+    }
+}
+/* =========================================================
+   MOON SEQUENCE (typographic moon + broken reflection)
+   Affects the "moonLoop" phase only.
+========================================================= */
+const MOON_PHRASE = "you can close this now";
+let moonArt = null;
+
+function buildMoonArt() {
+    const R = Math.min(W * 0.40, H * 0.43);
+    const rows = 23, rowH = R / rows, font = rowH * 1.12;
+    const art = document.createElement("canvas");
+    art.width = Math.ceil(R * 2 * DPR);
+    art.height = Math.ceil(R * DPR);
+    const a = art.getContext("2d");
+    a.setTransform(DPR, 0, 0, DPR, 0, 0);
+    a.font = `600 ${font}px Arial, Helvetica, sans-serif`;
+    a.textBaseline = "middle";
+
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const words = MOON_PHRASE.split(" ");
+    const stops = [[0, [248,249,255]], [.4, [214,228,255]], [.65, [122,160,238]],
+                   [.85, [46,82,180]], [1, [20,34,96]]];
+    let w = 0;
+
+    for (let i = 0; i < rows; i++) {
+        const t = i / (rows - 1);
+        const k = Math.max(1, stops.findIndex(s => s[0] >= t));
+        const [p0, c0] = stops[k - 1], [p1, c1] = stops[k];
+        const c = c0.map((v, j) => Math.round(lerp(v, c1[j], (t - p0) / (p1 - p0))));
+        a.fillStyle = `rgb(${c})`;
+
+        const y = (i + 0.5) * rowH;
+        const dy = R - y;
+        const width = 2 * Math.sqrt(Math.max(0, R * R - dy * dy));
+        // Words thin out into circles and squares towards the horizon
+        const wordChance = i < 4 ? 1 : i < 12 ? 0.75 : i < 17 ? 0.4 : 0;
+        let line = "";
+        while (a.measureText(line).width < width) {
+            if (rnd() < wordChance) line += words[w++ % words.length] + " ";
+            else line += (i < 14 ? "°" : "▪").repeat(3 + Math.floor(rnd() * 8)) + " ";
+        }
+        line = line.trim();
+        // trim to the circle's edge, then stretch slightly for a clean outline
+        while (line.length > 1 && a.measureText(line).width > width * 1.06) line = line.slice(0, -1);
+        const natural = a.measureText(line).width;
+        a.save();
+        a.translate(R - width / 2, y);
+        a.scale(width / natural, 1);
+        a.fillText(line, 0, 0);
+        a.restore();
+    }
+    moonArt = { art, R, rows, rowH, key: `${W}x${H}x${DPR}` };
+}
+
+function drawMoonScene() {
+    if (!moonArt || moonArt.key !== `${W}x${H}x${DPR}`) buildMoonArt();
+    const { art, R, rows, rowH } = moonArt;
+    const t = state.phaseTime;
+    const left = W / 2 - R;
+    const horizon = H * 0.49;
+
+    ctx.save();
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = easeOut(t / 1.2);
+
+    // Upright half
+    ctx.drawImage(art, left, horizon - R, R * 2, R);
+
+    // Reflection: each row is flipped, then bent along a travelling wave
+    const slice = 5;
+    const reflected = Math.floor(rows * 0.96);
+    for (let n = 0; n < reflected; n++) {
+        const src = rows - 1 - n;              // row nearest the horizon first
+        const d = n / (reflected - 1);         // 0 = horizon, 1 = nearest viewer
+        if (d > 0.45 && n % 2) continue;     // open water between the lower ripples
+        const baseY = horizon + rowH * 0.7 + n * rowH * 1.02;
+        const sway = Math.sin(t * 0.9 + n * 0.75) * rowH * 1.6 * d;
+        const amp = rowH * (0.08 + 0.6 * d * d);
+
+        for (let x = 0; x < R * 2; x += slice) {
+            const wave = Math.sin(x / (R * 0.17) + n * 0.9 - t * 1.7) * amp
+                       + Math.sin(x / (R * 0.07) - n * 1.7 + t * 1.1) * amp * 0.25;
+            // gaps that break the lower rows into separate ripples
+            if (d > 0.35 && Math.sin(x / (R * 0.11) + n * 2.3 + t * 0.6) < -1.2 + d * 0.45) continue;
+            ctx.save();
+            ctx.translate(left + x + sway, baseY + wave);
+            ctx.scale(1, -1);
+            ctx.drawImage(art,
+                x * DPR, src * rowH * DPR, (slice + 0.7) * DPR, rowH * DPR,
+                0, -rowH / 2, slice + 0.7, rowH);
+            ctx.restore();
+        }
+    }
+    ctx.restore();
+}
+
+// Send only the moon phase to the new renderer (it skips the ASCII filter,
+// which was turning the words into random characters).
+const originalRoomAscii = drawChristmasRoomAscii;
+drawChristmasRoomAscii = function () {
+    if (state.phase === "moonLoop") drawMoonScene();
+    else originalRoomAscii();
+};
+/* ===== SCENE UPDATE: paste BELOW the moon patch, above MAIN LOOP ===== */
+
+/* ---------- 1. ASCII MOON ---------- */
+buildMoonArt = function () {
+    const R = Math.min(W * 0.40, H * 0.43), rows = 27, rowH = R / rows;
+    const art = document.createElement("canvas");
+    art.width = Math.ceil(R * 2 * DPR); art.height = Math.ceil(R * DPR);
+    const a = art.getContext("2d");
+    a.setTransform(DPR, 0, 0, DPR, 0, 0);
+    a.textBaseline = "middle";
+    let seed = 7, w = 0;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const words = MOON_PHRASE.split(" "), ramp = ".,:;-=+*o#%@";
+    const rgb = t => t < .45 ? [240 - t * 90, 244 - t * 60, 255]
+        : [Math.max(28, 200 - (t - .45) * 340), Math.max(46, 217 - (t - .45) * 340), Math.max(110, 255 - (t - .45) * 260)];
+    const half = y => Math.sqrt(Math.max(0, R * R - (R - y) * (R - y)));
+
+    // faint fine-grain glyphs, the same density as the other ASCII scenes
+    const cw = Math.max(3.6, Math.min(5.1, W / 150)), ch = cw * 1.32;
+    a.font = `${ch * .92}px monospace`;
+    for (let y = ch / 2; y < R; y += ch)
+        for (let x = R - half(y); x < R + half(y); x += cw) {
+            a.fillStyle = `rgba(${rgb(y / R)},${.12 + rnd() * .22})`;
+            a.fillText(ramp[Math.floor(rnd() * ramp.length)], x, y);
+        }
+
+    a.font = `bold ${rowH * 1.15}px monospace`;
+    const charW = a.measureText("M").width;
+    for (let i = 0; i < rows; i++) {
+        const t = i / (rows - 1), y = (i + .5) * rowH, hw = half(y);
+        const n = Math.floor(hw * 2 / charW);
+        const chance = t < .2 ? 1 : t < .5 ? .7 : t < .72 ? .4 : 0;
+        let line = "";
+        while (line.length < n) {
+            if (rnd() < chance) line += words[w++ % words.length] + " ";
+            else line += (t < .6 ? "o:+" : "=-.")[Math.floor(rnd() * 3)].repeat(3 + Math.floor(rnd() * 7)) + " ";
+        }
+        a.fillStyle = `rgb(${rgb(t)})`;
+        a.fillText(line.slice(0, n), R - n * charW / 2, y);
+    }
+    moonArt = { art, R, rows, rowH, key: `${W}x${H}x${DPR}` };
+};
+moonArt = null;
+
+/* ---------- 2. PEONY BUNCH + reverse bloom ---------- */
+let bloomOverride = null, lastFlowerTime = 0;
+
+function peony(c, x, y, r, bloom, seed) {
+    const size = r * (.42 + .58 * bloom);
+    const glow = c.createRadialGradient(x, y, 0, x, y, size * 2);
+    glow.addColorStop(0, `rgba(240,120,225,${.45 * (.3 + .7 * bloom)})`);
+    glow.addColorStop(1, "rgba(240,120,225,0)");
+    c.fillStyle = glow;
+    c.fillRect(x - size * 2, y - size * 2, size * 4, size * 4);
+    const shades = [["#a82f98", "#ee82e0"], ["#c647b4", "#f79bea"], ["#da62cb", "#ffbcf3"], ["#e87fdc", "#ffe0fb"]];
+    shades.forEach(([deep, light], layer) => {
+        const count = 10 - layer, len = size * (1.12 - layer * .23);
+        for (let i = 0; i < count; i++) {
+            const open = i / count * Math.PI * 2 + layer * .7 + seed;
+            const shut = -Math.PI / 2 + Math.sin(open) * .45;
+            const a = shut + Math.atan2(Math.sin(open - shut), Math.cos(open - shut)) * bloom;
+            const l = len * (.9 + .18 * Math.sin(i * 7 + seed));
+            const wid = l * (.34 + .3 * bloom);
+            const lift = -layer * size * .09;
+            c.save();
+            c.translate(x, y + lift + size * .2 * (1 - bloom));
+            c.scale(1, .76 + .24 * (1 - bloom));
+            c.rotate(a);
+            const g = c.createLinearGradient(0, 0, l, 0);
+            g.addColorStop(0, deep); g.addColorStop(1, light);
+            c.fillStyle = g;
+            c.beginPath();
+            c.moveTo(0, 0);
+            c.quadraticCurveTo(l * .45, -wid, l * .92, -wid * .62);
+            c.quadraticCurveTo(l * 1.08, -wid * .4, l * .94, -wid * .2);
+            c.quadraticCurveTo(l * 1.13, 0, l * .94, wid * .2);
+            c.quadraticCurveTo(l * 1.08, wid * .42, l * .9, wid * .64);
+            c.quadraticCurveTo(l * .45, wid, 0, 0);
+            c.fill();
+            c.strokeStyle = "rgba(255,225,250,.45)";
+            c.lineWidth = 1.5;
+            c.stroke();
+            c.restore();
+        }
+    });
+}
+
+function peonyBunch(c, bloom, alpha) {
+    const t = state.phaseTime, u = Math.min(W, H);
+    const tieX = W * .5, tieY = H * .65;
+    const heads = [[-.02, .27, .9], [-.13, .35, .88], [.12, .34, .86], [-.065, .44, 1], [.065, .43, 1.05]];
+    c.save();
+    c.globalAlpha = alpha;
+    const pos = heads.map(([dx, fy, s], i) => ({
+        x: W * .5 + dx * u * (.6 + .4 * bloom) + Math.sin(t * .8 + i) * u * .004,
+        y: H * fy + (1 - bloom) * u * .03, r: u * .095 * s, seed: i * 1.3 }));
+
+    const leaf = (x, y, ang, len) => {
+        c.save(); c.translate(x, y); c.rotate(ang);
+        const g = c.createLinearGradient(0, 0, len, 0);
+        g.addColorStop(0, "#1f4a26"); g.addColorStop(.6, "#4f8a3c"); g.addColorStop(1, "#2c5c2e");
+        c.fillStyle = g;
+        c.beginPath(); c.moveTo(0, 0);
+        c.quadraticCurveTo(len * .4, -len * .26, len, len * .06);
+        c.quadraticCurveTo(len * .45, len * .2, 0, 0); c.fill();
+        c.strokeStyle = "#a9d46a"; c.lineWidth = 1.5;
+        c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(len * .5, -len * .05, len * .9, len * .04); c.stroke();
+        c.restore();
+    };
+    c.lineCap = "round";
+    pos.forEach((p, i) => {
+        const endX = tieX + (2 - i) * u * .016;
+        c.strokeStyle = "#7fae45"; c.lineWidth = u * .008;
+        c.beginPath(); c.moveTo(p.x, p.y);
+        c.quadraticCurveTo(tieX + (p.x - tieX) * .25, (p.y + tieY) / 2, tieX, tieY);
+        c.lineTo(endX, H * .74); c.stroke();
+    });
+    [[-2.75, .2], [-.4, .2], [-2.3, .16], [-.85, .17], [-3.05, .14], [-.1, .14]]
+        .forEach(([ang, len], i) => leaf(tieX, tieY - u * (.05 + (i % 3) * .035), ang, u * len * (.7 + .3 * bloom)));
+    pos.forEach(p => peony(c, p.x, p.y, p.r, bloom, p.seed));
+    c.fillStyle = "#b85c6e";
+    c.fillRect(tieX - u * .025, tieY, u * .05, u * .014);
+    c.restore();
+}
+
+(function () {
+    let src = drawChristmasRoom.toString();
+    const from = src.indexOf("// A compact bouquet"), to = src.indexOf("// Water-like mirror");
+    if (from < 0 || to < 0) return console.warn("Bouquet markers not found");
+    src = src.slice(0, from) + `
+        const bloom = bloomOverride ?? easeOut(clamp((t - 0.95) / 2.85, 0, 1));
+        const baseY = H * 0.72;
+        const flowers = [-.08, 0, .08].map(d => ({ x: W * (.5 + d), y: H * .38, petal: "#d65cc6" }));
+        peonyBunch(sceneCtx, bloom, flowerFade);
+        ` + src.slice(to);
+    drawChristmasRoom = (0, eval)("(" + src + ")");
+})();
+
+/* ---------- 3. TREE DETAIL (additive, so nothing gets covered) ---------- */
+function treeDetail(c) {
+    const t = state.time, p = state.phase;
+    const lit = p === "treeLights" ? clamp(state.phaseTime / 5.4, 0, 1)
+        : (p === "ornamentFall" || p === "ornamentRoll") ? 1 : 0;
+    const cx = W * .59, topY = H * .19, baseY = H * .79, th = baseY - topY;
+    const tw = Math.min(W * .42, H * .40), half = v => tw * (.03 + v * .43);
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    c.lineCap = "round";
+    // drooping needle boughs with frosted tips
+    for (let row = 1; row <= 11; row++) {
+        const v = row / 11.5, y = topY + th * v, hw = half(v), n = 3 + row;
+        for (let i = 0; i <= n; i++) {
+            const s = i / n * 2 - 1, x = cx + s * hw, yy = y + Math.abs(s) * th * .028;
+            c.strokeStyle = `rgba(40,${110 + row * 4},62,${.4 + lit * .4})`;
+            c.lineWidth = CELL * .22;
+            c.beginPath(); c.moveTo(cx + s * hw * .55, yy - th * .045);
+            c.quadraticCurveTo(x, yy - th * .03, x + s * CELL * .9, yy + CELL * .5); c.stroke();
+            c.fillStyle = `rgba(190,230,210,${.25 + lit * .35})`;
+            c.fillRect(x + s * CELL * .9 - 2, yy + CELL * .2, CELL * .4, CELL * .4);
+        }
+    }
+    // gold garlands, then baubles
+    [.3, .5, .7, .87].forEach((v, k) => {
+        const hw = half(v), y = topY + th * v;
+        for (let i = 0; i <= 34; i++) {
+            const s = i / 34, x = cx - hw + 2 * hw * s;
+            const yy = y - th * .03 + s * th * .05 + Math.sin(s * Math.PI) * th * .04;
+            const tw2 = .6 + .4 * Math.sin(t * 3 + i + k);
+            c.fillStyle = `rgba(255,205,100,${(.18 + lit * .65) * tw2})`;
+            c.beginPath(); c.arc(x, yy, CELL * .22, 0, 7); c.fill();
+        }
+    });
+    [[-.4, .4], [.45, .4], [.05, .6], [-.6, .78], [.55, .76], [-.1, .8], [.2, .28]].forEach(([s, v], i) => {
+        const x = cx + s * half(v), y = topY + th * v, r = CELL * .8;
+        const g = c.createRadialGradient(x - r * .35, y - r * .35, 0, x, y, r);
+        g.addColorStop(0, "rgba(255,240,230,.9)");
+        g.addColorStop(.35, ["rgba(215,50,70,", "rgba(60,120,220,", "rgba(220,160,50,"][i % 3] + (.45 + lit * .45) + ")");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    });
+    // twinkles
+    for (let i = 0; i < 26; i++) {
+        const v = (i * .618) % 1, x = cx + Math.sin(i * 12.9) * half(v), y = topY + th * v;
+        const k = Math.max(0, Math.sin(t * 2.4 + i * 1.7)) ** 6 * lit;
+        c.fillStyle = `rgba(255,245,210,${k})`;
+        c.fillRect(x - CELL * .7 * k, y, CELL * 1.4 * k, 2);
+        c.fillRect(x, y - CELL * .7 * k, 2, CELL * 1.4 * k);
+    }
+    // snow in the window
+    c.fillStyle = "rgba(220,235,255,.7)";
+    for (let i = 0; i < 30; i++) {
+        const y = H * .18 + ((i * 37 + t * (14 + i % 5 * 4)) % (H * .24));
+        c.fillRect(W * .10 + (i * .137 % 1) * W * .22 + Math.sin(t + i) * 4, y, 3, 3);
+    }
+    // presents, kept right of where the ornament rolls
+    c.globalCompositeOperation = "source-over";
+    [[.12, .11, .085, "#8d2f3f"], [.3, .08, .06, "#2f5d8a"], [-.02, .065, .05, "#3f7a4c"]].forEach(([dx, w, h, col]) => {
+        const x = cx + tw * dx, bw = tw * w * 1.4, bh = th * h, y = baseY + th * .025 - bh;
+        c.fillStyle = col; c.fillRect(x, y, bw, bh);
+        c.fillStyle = "#e8bd5a";
+        c.fillRect(x + bw * .44, y, bw * .12, bh);
+        c.fillRect(x, y, bw, bh * .14);
+        c.beginPath(); c.arc(x + bw * .38, y - 3, bw * .11, 0, 7); c.arc(x + bw * .62, y - 3, bw * .11, 0, 7); c.fill();
+    });
+    c.restore();
+}
+
+const roomWithBouquet = drawChristmasRoom;
+drawChristmasRoom = function (c) {
+    const p = state.phase, t = state.phaseTime;
+    if (p === "flowerCollapse") {
+        // same bloom curve as the opening, played backwards
+        bloomOverride = easeOut(clamp(1 - t / 2.85, 0, 1));
+        state.phase = "flowerReveal"; state.phaseTime = lastFlowerTime + t;
+        roomWithBouquet(c);
+        state.phase = p; state.phaseTime = t; bloomOverride = null;
+        c.fillStyle = `rgba(0,0,0,${clamp((t - 2.3) / .6, 0, 1)})`;
+        c.fillRect(0, 0, W, H);
+        return;
+    }
+    if (p === "flowerReveal") lastFlowerTime = t;
+    roomWithBouquet(c);
+    if (["impact", "treeReveal", "treeLights", "ornamentFall", "ornamentRoll"].includes(p)) treeDetail(c);
+};
+
+const originalUpdatePhases = updatePhases;
+updatePhases = function (dt) {
+    if (state.phase !== "flowerCollapse") return originalUpdatePhases(dt);
+    state.phaseTime += dt;
+    if (state.phaseTime >= 2.9) changePhase("moonLoop");
+};
+
+/* ---------- 4. RELOAD: swing out, load, wrist flick ---------- */
+function cylinderSwing() {
+    if (state.phase === "chamber") return easeOut(state.phaseTime / .35);
+    if (state.phase === "close") return 1 - Math.pow(clamp((state.phaseTime - .18) / .16, 0, 1), 2);
+    return 0;
+}
+function flickRoll() {
+    if (state.phase !== "close") return 0;
+    const t = state.phaseTime;
+    if (t < .18) return -.22 * easeOut(t / .18);                      // wind up
+    if (t < .34) return lerp(-.22, .5, Math.pow((t - .18) / .16, 2)); // snap
+    return .5 * Math.exp(-(t - .34) * 11) * Math.cos((t - .34) * 24);  // settle
+}
+function swingPoint(x, y, z) {
+    const s = cylinderSwing(), a = s * 1.25, dy = y + .28, dz = z - .06;
+    return [x, -.28 + dy * Math.cos(a) - dz * Math.sin(a), .06 + dy * Math.sin(a) + dz * Math.cos(a) + s * .25];
+}
+let gunPoint = null;
+
+(function () {
+    let src = drawRevolver.toString();
+    const cyl = "return point(x, rotatedY, rotatedZ, chamberSlide);";
+    const halo = "// Soft point halo";
+    if (!src.includes(cyl) || !src.includes(halo)) return console.warn("Revolver markers not found");
+    src = src
+        .replace("const screenRoll = 0.70;", "const screenRoll = 0.70 + flickRoll();")
+        .replace(cyl, "return point(...swingPoint(x, rotatedY, rotatedZ));")
+        .replace(halo, `gunPoint = cylinderPoint;
+    if (cylinderSwing() > 0.02) line([-0.38, -0.28, 0.06], swingPoint(-0.38, 0.13, 0.06), "=", SILVER, 14, 1.1);
+    ` + halo);
+    drawRevolver = (0, eval)("(" + src + ")");
+})();
+
+drawCartridge = function () {
+    const p = state.phase, t = state.phaseTime;
+    if (!gunPoint || !["chamber", "close", "ready"].includes(p)) return;
+    const glint = (x, ch, col, size) => {
+        const q = gunPoint(x, .13, .305);
+        draw3D(q.x, q.y, q.z, ch, col, size);
+    };
+    if (p === "chamber" && t > .45) {
+        // round slides in from the rear of the open cylinder
+        const tip = lerp(-1.55, -.42, easeInOut((t - .45) / .85));
+        for (let i = 0; i < 9; i++)
+            glint(tip - i * .045, i ? (i === 8 ? "|" : "#") : ">", i < 2 ? "#45bfff" : "#e8bd68", 1.4);
+        if (t > 1.3) glint(-.72, "*", GOLD_BRIGHT, 2.4 * (1.7 - t) / .4 + 1);
+    } else {
+        glint(-.72, "@", "#45bfff", 1.3);
+        if (p === "close" && t > .34 && t < .5) glint(-.04, "*", "#fff4c8", 3);
+    }
+};
+/* ===== SCENE UPDATE 2: paste BELOW scene-update.js, above MAIN LOOP ===== */
+
+/* ---------- 1. KITTEN: full body, dense ASCII, bats the bell ---------- */
+const KRAMP = " .,:;'`-_=+~!*^/\\|()[]{}<>?abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#$%&@";
+const kitCanvas = document.createElement("canvas");
+const kitCtx = kitCanvas.getContext("2d", { willReadFrequently: true });
+let swatAt = -9, swatPushed = true, kitStart = null;
+
+const _handleInput = handleInput;
+handleInput = function () {
+    const before = state.touches;
+    _handleInput();
+    if (state.phase === "bell" && state.touches > before) { swatAt = state.time; swatPushed = false; }
+};
+
+function paintKitten(g, c, o) {            // local origin = feet, kitten faces +x
+    const { now, sw, paw, sx, sy } = o;
+    const edge = "#fff6e6", ink = "#0b0709", pink = "#ff7f9c";
+    const body = (x0, y0, x1, y1) => {
+        const gr = g.createLinearGradient(x0, y0, x1, y1);
+        gr.addColorStop(0, "#d9cfbf"); gr.addColorStop(1, "#8f8473"); return gr;
+    };
+    const ell = (x, y, rx, ry, rot = 0) => {
+        g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, 7);
+        g.fillStyle = body(x - rx, y - ry, x + rx, y + ry); g.fill();
+        g.lineWidth = c * .22; g.strokeStyle = edge; g.stroke();
+    };
+    g.lineCap = "round"; g.lineJoin = "round";
+    // tail, swishing
+    const sway = Math.sin(now * 3.4) * c * 1.3 + sw * c;
+    const tail = () => { g.beginPath(); g.moveTo(-2.8 * c, -2.2 * c);
+        g.bezierCurveTo(-7.5 * c, -1.2 * c, -8.4 * c, -5 * c, -6.2 * c + sway * .6, -8.6 * c + sway * .15); };
+    tail(); g.strokeStyle = edge; g.lineWidth = c * 2.1; g.stroke();
+    tail(); g.strokeStyle = "#f4ecdf"; g.lineWidth = c * 1.6; g.stroke();
+    // body, hind feet, resting arm
+    ell(0, -3.7 * c, 3.5 * c, 3.7 * c);
+    ell(-2 * c, -.7 * c, 1.6 * c, .9 * c); ell(2.2 * c, -.7 * c, 1.6 * c, .9 * c);
+    ell(-1.3 * c, -3 * c, .95 * c, 2.2 * c, .18);
+    // head with a playful tilt
+    g.save(); g.translate(.6 * c, -9.6 * c); g.rotate(Math.sin(now * 2.1) * .05 + sw * .12);
+    [[-1, -3.9, -4.2], [1, 4.5, 4.1]].forEach(([s, bx]) => {
+        const x0 = s * 3.6 * c, tip = s * 3.9 * c;
+        g.beginPath(); g.moveTo(x0 - s * 1.6 * c, -2 * c); g.lineTo(tip, -5.6 * c); g.lineTo(x0 + s * 2.2 * c, -2.6 * c); g.closePath();
+        g.fillStyle = "#fffaf0"; g.fill(); g.lineWidth = c * .22; g.strokeStyle = edge; g.stroke();
+        g.beginPath(); g.moveTo(x0 - s * .7 * c, -2.4 * c); g.lineTo(tip - s * .1 * c, -4.7 * c); g.lineTo(x0 + s * 1.3 * c, -2.9 * c);
+        g.closePath(); g.fillStyle = pink; g.fill();
+    });
+    ell(0, 0, 4.8 * c, 3.9 * c);
+    g.fillStyle = "rgba(255,130,160,.5)";
+    [[-3.1, 1], [3.6, 1]].forEach(([x, y]) => { g.beginPath(); g.ellipse(x * c, y * c, .95 * c, .55 * c, 0, 0, 7); g.fill(); });
+    g.fillStyle = ink;                                   // big round eyes
+    [[-2.1, -.1], [3.1, -.1]].forEach(([x, y]) => { g.beginPath(); g.ellipse(x * c, y * c, .95 * c, 1.15 * c, 0, 0, 7); g.fill(); });
+    g.fillStyle = "#fff";
+    [[-2.4, -.55], [2.8, -.55]].forEach(([x, y]) => { g.beginPath(); g.arc(x * c, y * c, .42 * c, 0, 7); g.fill(); });
+    g.strokeStyle = pink; g.lineWidth = c * .3;          // ω mouth
+    g.beginPath(); g.arc(.5 * c, 1.15 * c, .5 * c, 0, Math.PI); g.arc(1.5 * c, 1.15 * c, .5 * c, 0, Math.PI); g.stroke();
+    g.restore();
+    // raised swatting arm and paw
+    g.beginPath(); g.moveTo(sx, sy); g.lineTo(paw[0], paw[1]);
+    g.strokeStyle = edge; g.lineWidth = c * 2.4; g.stroke();
+    g.strokeStyle = "#fbf4e8"; g.lineWidth = c * 1.9; g.stroke();
+    ell(paw[0], paw[1], 1.35 * c, 1.25 * c);
+    g.fillStyle = pink;
+    g.beginPath(); g.ellipse(paw[0], paw[1] + .25 * c, .55 * c, .45 * c, 0, 0, 7); g.fill();
+    [[-.7, -.55], [0, -.8], [.7, -.55]].forEach(([x, y]) => { g.beginPath(); g.arc(paw[0] + x * c, paw[1] + y * c, .22 * c, 0, 7); g.fill(); });
+    if (sw > .55) {                                      // impact sparks
+        g.strokeStyle = "#ffe39a"; g.lineWidth = c * .3;
+        for (let i = 0; i < 5; i++) {
+            const a = -1.2 + i * .6;
+            g.beginPath(); g.moveTo(paw[0] + Math.cos(a) * 1.9 * c, paw[1] + Math.sin(a) * 1.9 * c);
+            g.lineTo(paw[0] + Math.cos(a) * 3 * c, paw[1] + Math.sin(a) * 3 * c); g.stroke();
+        }
+    }
+}
+
+drawKitten = function () {
+    if (!state.started || state.broken) return;
+    const c = CELL * 1.3, now = state.time;
+    if (kitStart === null) kitStart = now;
+    const appear = easeOut((now - kitStart) / .7);
+    const bx = W / 2 + getBellPosition().x;
+    const off = state.catX - W / 2, side = off < 0 ? -1 : 1;
+    let kx = state.catX;
+    if (Math.abs(off) < c * 15) kx = W / 2 + side * clamp(Math.abs(off), c * 7, c * 9.5);
+    const face = bx > kx ? 1 : -1;
+    const swT = now - swatAt;
+    const sw = swT < 0 ? 0 : swT < .18 ? easeOut(swT / .18) : swT < .45 ? Math.pow(1 - (swT - .18) / .27, 2) : 0;
+    if (!swatPushed && swT > .16) { swatPushed = true; state.bellVelocity += face * (3 + state.excitement * 5); }
+    const hop = Math.abs(Math.sin(now * (4 + state.excitement * 6))) * c * (.15 + state.excitement * .5)
+        + (swT >= 0 && swT < .45 ? Math.sin(swT / .45 * Math.PI) * c * .9 : 0);
+    const feetY = H / 2 + c * 14.6 - hop, rimY = H / 2 + c * 3.4;
+    const sx = c * 1.7, sy = -c * 6.5;
+    const vx = (bx - kx) * face - c * 4.4 - sx, vy = rimY - feetY - sy;
+    const Lr = Math.hypot(vx, vy), aim = Math.atan2(vy, vx);
+    const amt = Math.max(sw, .1 + .08 * Math.sin(now * 4) * (1 - sw));
+    const ang = lerp(-1.05, aim, Math.min(1, amt * 1.5)), len = lerp(c * 2.1, Lr, amt);
+    const paw = [sx + Math.cos(ang) * len, sy + Math.sin(ang) * len];
+
+    const cw = Math.ceil(c * 24), ch = Math.ceil(c * 21);
+    if (kitCanvas.width !== cw || kitCanvas.height !== ch) { kitCanvas.width = cw; kitCanvas.height = ch; }
+    kitCtx.clearRect(0, 0, cw, ch);
+    kitCtx.save();
+    kitCtx.translate(cw / 2, ch - c * 1.6); kitCtx.scale(face, 1); kitCtx.rotate(sw * .07);
+    paintKitten(kitCtx, c, { now, sw, paw, sx, sy });
+    kitCtx.restore();
+
+    const px = kitCtx.getImageData(0, 0, cw, ch).data;
+    const cellW = Math.max(3, Math.min(3.8, W / 300)), cellH = cellW * 1.32;
+    const left = kx - cw / 2, top = feetY - (ch - c * 1.6);
+    ctx.save();
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.font = `${cellH * .92}px monospace`; ctx.textBaseline = "top"; ctx.textAlign = "left";
+    ctx.globalAlpha = appear;
+    for (let gy = 0; gy < Math.ceil(ch / cellH); gy++)
+        for (let gx = 0; gx < Math.ceil(cw / cellW); gx++) {
+            const i = (Math.min(ch - 1, Math.floor((gy + .5) * cellH)) * cw + Math.min(cw - 1, Math.floor((gx + .5) * cellW))) * 4;
+            if (px[i + 3] < 40) continue;
+            const lum = (.2126 * px[i] + .7152 * px[i + 1] + .0722 * px[i + 2]) / 255;
+            const lv = Math.max(8, Math.floor(Math.pow(lum, .75) * (KRAMP.length - 1)));
+            const k = Math.min(1.25, .55 + lum * .9);
+            ctx.fillStyle = `rgb(${Math.min(255, px[i] * k)},${Math.min(255, px[i + 1] * k)},${Math.min(255, px[i + 2] * k)})`;
+            ctx.fillText(KRAMP[lv], left + gx * cellW, top + gy * cellH);
+        }
+    ctx.restore();
+};
+
+/* ---------- 2. PROJECTILE: ribbons of light around the round ---------- */
+createTrailParticle = function () {};
+updateTrailParticles = function () { trails.length = 0; };
+drawTrailParticles = function () {
+    const pal = [BLUE_BRIGHT, PURPLE, RED_BRIGHT, ORANGE, "#fff4c8", BLUE, "#9fe8ff"];
+    const T = state.time, N = 8, S = 42;
+    for (let r = 0; r < N; r++) {                         // spiralling light ribbons
+        const base = r / N * Math.PI * 2, dir = r % 2 ? 1 : -1, sp = 3.2 + r * .35;
+        for (let s = 0; s < S; s++) {
+            const f = s / S, a = base + dir * (T * sp + s * .2);
+            const rad = CELL * (.8 + f * 2.1) * (1 + .2 * Math.sin(r + s * .4));
+            const glyph = s < 2 ? "@" : s < 6 ? "*" : s < 14 ? "+" : s < 26 ? ":" : ".";
+            draw3D(projectile.x + Math.cos(a) * rad, projectile.y + Math.sin(a) * rad,
+                projectile.z + CELL * (.9 + s * .55), glyph, pal[r % pal.length], 1.3 - f * .75, Math.pow(1 - f, 1.4));
+        }
+    }
+    for (let i = 0; i < 16; i++) {                        // long straight streaks
+        const a = i * 2.399, rad = CELL * (1.7 + (i * 7 % 5) * .55), len = 16 + (i % 4) * 9;
+        for (let s = 0; s < len; s++) {
+            const f = s / len, z = projectile.z + CELL * (1.8 + s * .9 + (T * 30 + i * 11) % 14);
+            draw3D(projectile.x + Math.cos(a) * rad, projectile.y + Math.sin(a) * rad, z,
+                s % 4 ? "-" : "+", pal[i % pal.length], .9, Math.pow(1 - f, 1.6) * .8);
+        }
+    }
+};
+
+/* ---------- 3. TREE (bigger, denser) + ROOM DENSITY ---------- */
+function treeFoliage(c, cx, topY, th, tw, ill, reveal) {
+    c.save(); c.globalAlpha = .3 + reveal * .7; c.lineCap = "round";
+    const rows = 46;
+    for (let r = 0; r < rows; r++) {
+        const v = (r + .5) / rows, y = topY + th * (.03 + v * .94);
+        const hw = tw * (.02 + v * .44), n = 5 + Math.floor(v * 22), L = tw * (.035 + v * .06);
+        c.strokeStyle = `rgba(${14 + ill * 30 + (r % 2) * 7},${48 + ill * 72 + (r % 3) * 11},${26 + ill * 22},.93)`;
+        c.lineWidth = Math.max(1.5, CELL * .3);
+        c.beginPath();
+        for (let k = 0; k <= n; k++) {
+            const u = k / n * 2 - 1, x = cx + u * hw;
+            const yy = y + Math.abs(u) * th * .035 + Math.sin(r * 3.1 + k * 1.7) * th * .006;
+            for (let j = 0; j < 5; j++) {
+                const a = 1.57 - u * .6 + (j - 2) * .3;
+                c.moveTo(x, yy); c.lineTo(x + Math.cos(a) * L, yy + Math.sin(a) * L * .85);
+            }
+        }
+        c.stroke();
+    }
+    c.restore();
+}
+
+treeDetail = function (c) {
+    const T = state.time, p = state.phase;
+    const lit = p === "treeLights" ? clamp(state.phaseTime / 5.4, 0, 1)
+        : (p === "ornamentFall" || p === "ornamentRoll") ? 1 : 0;
+    const cx = W * .59, topY = H * .11, baseY = H * .79, th = baseY - topY;
+    const tw = Math.min(W * .58, H * .56), half = v => tw * (.02 + v * .44), Lm = .35 + lit * .65;
+    c.save(); c.globalCompositeOperation = "lighter"; c.lineCap = "round";
+    // room: wall panelling, framed pictures, ceiling lights, bookshelf, rug
+    c.strokeStyle = `rgba(190,150,100,${.05 + .07 * Lm})`; c.lineWidth = 1; c.beginPath();
+    for (let x = W * .06; x <= W * .94; x += W * .035) { c.moveTo(x, H * .12); c.lineTo(x, H * .5); }
+    c.stroke();
+    [[.36, .16, .07, .1], [.44, .22, .05, .07]].forEach(([x, y, w, h]) => {
+        c.strokeStyle = `rgba(215,175,105,${.2 + .4 * Lm})`; c.lineWidth = 2; c.strokeRect(W * x, H * y, W * w, H * h);
+        c.fillStyle = `rgba(90,120,170,${.08 + .12 * Lm})`; c.fillRect(W * x, H * y, W * w, H * h);
+    });
+    for (let i = 0; i <= 40; i++) {
+        const s = i / 40, x = W * (.06 + .88 * s), y = H * .125 + Math.sin(s * Math.PI * 4) * H * .018 + H * .02;
+        const col = ["255,211,110", "255,123,131", "121,216,255", "187,160,255"][i % 4];
+        const tw2 = .55 + .45 * Math.sin(T * 3 + i);
+        c.fillStyle = `rgba(${col},${(.2 + lit * .7) * tw2})`; c.beginPath(); c.arc(x, y, CELL * .28, 0, 7); c.fill();
+    }
+    for (let sh = 0; sh < 6; sh++) {
+        const y = H * (.24 + sh * .1);
+        c.fillStyle = `rgba(190,140,90,${.1 + .2 * Lm})`; c.fillRect(W * .82, y + H * .085, W * .12, 2);
+        for (let b = 0; b < 12; b++) {
+            const bh = H * (.04 + (b * 7 % 5) * .008);
+            c.fillStyle = `hsla(${(b * 47 + sh * 31) % 360},45%,55%,${.12 + .3 * Lm})`;
+            c.fillRect(W * (.825 + b * .0095), y + H * .085 - bh, W * .007, bh);
+        }
+    }
+    for (let i = 0; i < 5; i++) {
+        c.strokeStyle = `rgba(200,120,90,${.08 + .25 * Lm - i * .03})`;
+        c.beginPath(); c.ellipse(W * .5, H * .91, W * (.16 + i * .05), H * (.03 + i * .008), 0, 0, 7); c.stroke();
+    }
+    // tree: bough highlights, garlands, baubles, twinkles
+    for (let row = 1; row <= 18; row++) {
+        const v = row / 18.5, y = topY + th * v, hw = half(v);
+        c.strokeStyle = `rgba(90,${170 + row * 3},110,${.14 + lit * .22})`; c.lineWidth = CELL * .2; c.beginPath();
+        for (let i = 0; i <= 8 + row; i++) {
+            const s = i / (8 + row) * 2 - 1, x = cx + s * hw;
+            c.moveTo(x, y + Math.abs(s) * th * .03); c.lineTo(x + s * CELL * 1.1, y + Math.abs(s) * th * .03 + CELL * .9);
+        }
+        c.stroke();
+    }
+    [.28, .45, .62, .78, .9].forEach((v, k) => {
+        const hw = half(v), y = topY + th * v;
+        for (let i = 0; i <= 44; i++) {
+            const s = i / 44, x = cx - hw + 2 * hw * s;
+            const yy = y - th * .03 + s * th * .05 + Math.sin(s * Math.PI) * th * .04;
+            c.fillStyle = `rgba(255,205,100,${(.2 + lit * .65) * (.6 + .4 * Math.sin(T * 3 + i + k))})`;
+            c.beginPath(); c.arc(x, yy, CELL * .26, 0, 7); c.fill();
+        }
+    });
+    [[-.45, .4], [.5, .4], [.05, .58], [-.62, .76], [.6, .74], [-.1, .8], [.25, .26], [-.3, .62], [.35, .88], [-.55, .9]].forEach(([s, v], i) => {
+        const x = cx + s * half(v), y = topY + th * v, r = CELL * .95;
+        const g = c.createRadialGradient(x - r * .35, y - r * .35, 0, x, y, r);
+        g.addColorStop(0, "rgba(255,240,230,.9)");
+        g.addColorStop(.38, ["rgba(215,50,70,", "rgba(60,120,220,", "rgba(220,160,50,"][i % 3] + (.45 + lit * .45) + ")");
+        g.addColorStop(1, "rgba(0,0,0,0)");
+        c.fillStyle = g; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+    });
+    for (let i = 0; i < 34; i++) {
+        const v = (i * .618) % 1, x = cx + Math.sin(i * 12.9) * half(v), y = topY + th * v;
+        const k = Math.pow(Math.max(0, Math.sin(T * 2.4 + i * 1.7)), 6) * lit;
+        c.fillStyle = `rgba(255,245,210,${k})`;
+        c.fillRect(x - CELL * .8 * k, y, CELL * 1.6 * k, 2); c.fillRect(x, y - CELL * .8 * k, 2, CELL * 1.6 * k);
+    }
+    c.fillStyle = "rgba(220,235,255,.7)";
+    for (let i = 0; i < 30; i++) {
+        const y = H * .18 + ((i * 37 + T * (14 + i % 5 * 4)) % (H * .24));
+        c.fillRect(W * .10 + (i * .137 % 1) * W * .22 + Math.sin(T + i) * 4, y, 3, 3);
+    }
+    c.globalCompositeOperation = "source-over";
+    [[.12, .11, .085, "#8d2f3f"], [.3, .08, .06, "#2f5d8a"], [-.02, .065, .05, "#3f7a4c"]].forEach(([dx, w, h, col]) => {
+        const x = cx + tw * dx, bw = tw * w * 1.4, bh = th * h, y = baseY + th * .025 - bh;
+        c.fillStyle = col; c.fillRect(x, y, bw, bh);
+        c.fillStyle = "#e8bd5a"; c.fillRect(x + bw * .44, y, bw * .12, bh); c.fillRect(x, y, bw, bh * .14);
+        c.beginPath(); c.arc(x + bw * .38, y - 3, bw * .11, 0, 7); c.arc(x + bw * .62, y - 3, bw * .11, 0, 7); c.fill();
+    });
+    c.restore();
+};
+
+let roomDense = roomWithBouquet;
+(function () {
+    let src = roomWithBouquet.toString();
+    [["const topY = H * 0.19;", "const topY = H * 0.11;"],
+     ["const treeW = Math.min(W * 0.42, H * 0.40);", "const treeW = Math.min(W * 0.58, H * 0.56);"],
+     ["// Sparse, evenly distributed bulbs", "treeFoliage(sceneCtx, cx, topY, treeH, treeW, illumination, reveal);\n    // Sparse, evenly distributed bulbs"],
+     ['petal: "#d65cc6"', 'petal: d < 0 ? "#f2b72a" : (d > 0 ? "#7f9cf0" : "#ffd24a")']
+    ].forEach(([a, b]) => src.includes(a) ? (src = src.replace(a, b)) : console.warn("Marker missing:", a));
+    roomDense = (0, eval)("(" + src + ")");
+})();
+
+drawChristmasRoom = function (c) {
+    const p = state.phase, t = state.phaseTime;
+    if (p === "flowerCollapse") {
+        bloomOverride = easeOut(clamp(1 - t / 2.85, 0, 1));
+        state.phase = "flowerReveal"; state.phaseTime = lastFlowerTime + t;
+        roomDense(c);
+        state.phase = p; state.phaseTime = t; bloomOverride = null;
+        c.fillStyle = `rgba(0,0,0,${clamp((t - 2.3) / .6, 0, 1)})`; c.fillRect(0, 0, W, H);
+        return;
+    }
+    if (p === "flowerReveal") lastFlowerTime = t;
+    roomDense(c);
+    if (["impact", "treeReveal", "treeLights", "ornamentFall", "ornamentRoll"].includes(p)) treeDetail(c);
+};
+
+/* ---------- 4. BUNCH: 3 sunflowers + 2 hydrangeas ---------- */
+function sunflower(c, x, y, r, bloom, seed) {
+    const s = r * (.45 + .55 * bloom), open = .35 + .65 * bloom;
+    const halo = c.createRadialGradient(x, y, s * .3, x, y, s * 2.4);
+    halo.addColorStop(0, `rgba(255,200,70,${.1 + .38 * bloom})`); halo.addColorStop(1, "rgba(255,200,70,0)");
+    c.fillStyle = halo; c.fillRect(x - s * 2.4, y - s * 2.4, s * 4.8, s * 4.8);
+    c.save(); c.translate(x, y); c.scale(1, .94);
+    const ring = (n, len, wid, off, c1, c2) => {
+        for (let i = 0; i < n; i++) {
+            const l = len * (.92 + .12 * Math.sin(i * 5.1 + seed)), w = wid * (.45 + .55 * bloom);
+            c.save(); c.rotate(i / n * Math.PI * 2 + off + Math.sin(seed + i) * .04); c.translate(s * .28, 0);
+            const g = c.createLinearGradient(0, 0, l, 0); g.addColorStop(0, c1); g.addColorStop(1, c2);
+            c.fillStyle = g; c.beginPath(); c.moveTo(0, 0);
+            c.bezierCurveTo(l * .25, -w * 1.1, l * .75, -w * .8, l, 0);
+            c.bezierCurveTo(l * .75, w * .8, l * .25, w * 1.1, 0, 0); c.fill();
+            c.strokeStyle = "rgba(130,60,0,.35)"; c.lineWidth = 1;
+            c.beginPath(); c.moveTo(l * .05, 0); c.lineTo(l * .85, 0); c.stroke();
+            c.restore();
+        }
+    };
+    ring(22, s * 1.05 * open, s * .2, 0, "#c8740f", "#ffcf3a");
+    ring(18, s * .9 * open, s * .19, Math.PI / 18, "#e08e14", "#ffe45c");
+    c.fillStyle = "#4a2a12"; c.beginPath(); c.arc(0, 0, s * .4, 0, 7); c.fill();
+    for (let i = 0; i < 120; i++) {
+        const a = i * 2.39996, d = s * .38 * Math.sqrt(i / 120);
+        c.fillStyle = i % 4 ? "#2b180a" : "#c78a2c";
+        c.fillRect(Math.cos(a) * d, Math.sin(a) * d, Math.max(1, s * .035), Math.max(1, s * .035));
+    }
+    if (bloom < .7) {                                    // green sepals while still a bud
+        c.fillStyle = `rgba(70,140,60,${1 - bloom / .7})`;
+        for (let i = 0; i < 10; i++) { c.save(); c.rotate(i * .628); c.beginPath(); c.ellipse(s * .5, 0, s * .55, s * .16, 0, 0, 7); c.fill(); c.restore(); }
+    }
+    c.restore();
+}
+
+function hydrangea(c, x, y, r, bloom, seed) {
+    const s = r * (.5 + .5 * bloom), N = 90;
+    const halo = c.createRadialGradient(x, y, s * .3, x, y, s * 2.1);
+    halo.addColorStop(0, `rgba(140,160,255,${.1 + .36 * bloom})`); halo.addColorStop(1, "rgba(140,160,255,0)");
+    c.fillStyle = halo; c.fillRect(x - s * 2.1, y - s * 2.1, s * 4.2, s * 4.2);
+    c.save(); c.translate(x, y);
+    const base = c.createRadialGradient(-s * .25, -s * .3, s * .1, 0, 0, s * 1.1);
+    base.addColorStop(0, "#6f8fe8"); base.addColorStop(1, "#243888");
+    c.fillStyle = base; c.beginPath(); c.arc(0, 0, s * 1.02, 0, 7); c.fill();
+    const pal = ["#5d7ee0", "#8aa6f5", "#a8b8ff", "#c3a6f0", "#7a8fe6", "#dfe6ff"];
+    for (let i = N - 1; i >= 0; i--) {                   // blooms open from the centre outwards
+        const a = i * 2.39996 + seed, d = s * .98 * Math.sqrt(i / N), depth = 1 - d / s;
+        const o = clamp(bloom * 1.6 - (1 - depth) * .55, 0, 1);
+        const fr = s * (.2 + .1 * depth) * (.35 + .65 * o);
+        c.save(); c.translate(Math.cos(a) * d, Math.sin(a) * d * .95);
+        c.fillStyle = pal[(i * 7 + Math.floor(d * 3)) % pal.length];
+        for (let p = 0; p < 4; p++) { c.rotate(Math.PI / 2); c.beginPath(); c.ellipse(fr * .55, 0, fr * .62, fr * .5, 0, 0, 7); c.fill(); }
+        c.fillStyle = "#eef0ff"; c.beginPath(); c.arc(0, 0, fr * .14, 0, 7); c.fill();
+        c.restore();
+    }
+    const lightG = c.createRadialGradient(-s * .35, -s * .4, 0, 0, 0, s * 1.05);
+    lightG.addColorStop(0, "rgba(255,255,255,.28)"); lightG.addColorStop(.6, "rgba(255,255,255,0)"); lightG.addColorStop(1, "rgba(10,15,60,.35)");
+    c.fillStyle = lightG; c.beginPath(); c.arc(0, 0, s * 1.02, 0, 7); c.fill();
+    c.restore();
+}
+
+peonyBunch = function (c, bloom, alpha) {
+    const t = state.phaseTime, u = Math.min(W, H), tieX = W * .5, tieY = H * .65;
+    const heads = [[-.015, .25, 1, 0], [-.115, .345, .95, 1], [.115, .34, .95, 2], [-.065, .45, 1, 3], [.07, .445, 1, 4]];
+    c.save(); c.globalAlpha = alpha; c.lineCap = "round";
+    const pos = heads.map(([dx, fy, sc, i]) => ({
+        x: W * .5 + dx * u * (.6 + .4 * bloom) + Math.sin(t * .8 + i) * u * .004,
+        y: H * fy + (1 - bloom) * u * .03, r: u * (i < 3 ? .066 : .088) * sc, i }));
+    pos.forEach(p => {
+        c.strokeStyle = "#6f9f3f"; c.lineWidth = u * .009;
+        c.beginPath(); c.moveTo(p.x, p.y);
+        c.quadraticCurveTo(tieX + (p.x - tieX) * .25, (p.y + tieY) / 2, tieX, tieY); c.lineTo(tieX + (2 - p.i) * u * .014, H * .74); c.stroke();
+    });
+    const leaf = (x, y, ang, len, w) => {
+        c.save(); c.translate(x, y); c.rotate(ang);
+        const g = c.createLinearGradient(0, 0, len, 0);
+        g.addColorStop(0, "#1f4a26"); g.addColorStop(.6, "#4f8a3c"); g.addColorStop(1, "#2c5c2e"); c.fillStyle = g;
+        c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(len * .4, -len * w, len, len * .04);
+        c.quadraticCurveTo(len * .4, len * w, 0, 0); c.fill();
+        c.strokeStyle = "#a9d46a"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(0, 0); c.lineTo(len * .92, len * .03); c.stroke();
+        c.restore();
+    };
+    [[-2.75, .21, .3], [-.4, .21, .3], [-2.3, .17, .26], [-.85, .17, .26], [-3.05, .14, .24], [-.1, .14, .24]]
+        .forEach(([a, l, w], i) => leaf(tieX, tieY - u * (.04 + (i % 3) * .035), a, u * l * (.7 + .3 * bloom), w));
+    pos.forEach(p => p.i < 3 ? sunflower(c, p.x, p.y, p.r, bloom, p.i * 1.7) : hydrangea(c, p.x, p.y, p.r, bloom, p.i * 2.3));
+    c.fillStyle = "#b85c6e"; c.fillRect(tieX - u * .025, tieY, u * .05, u * .014);
+    c.restore();
+};
+
+/* ---------- 5. MOON: slow variations on every loop ---------- */
+const _moonScene = drawMoonScene;
+const MOON_THEMES = [[225, 0], [285, .75], [165, .7], [22, .65], [195, .7]];   // [hue, strength]
+const smooth01 = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+drawMoonScene = function () {
+    const T = state.phaseTime, P = 16, k = Math.floor(T / P), ph = (T % P) / P;
+    const A = MOON_THEMES[k % MOON_THEMES.length], B = MOON_THEMES[(k + 1) % MOON_THEMES.length], m = smooth01((ph - .8) / .2);
+    const hue = A[0] + (((B[0] - A[0] + 540) % 360) - 180) * m, amt = lerp(A[1], B[1], m);
+    state.phaseTime = T * (1 + .1 * Math.sin(k * 1.9));          // waves drift at a different pace each loop
+    _moonScene();
+    state.phaseTime = T;
+    const R = moonArt.R, hz = H * .49;
+    if (amt > .01) {
+        ctx.save(); ctx.globalCompositeOperation = "hue"; ctx.globalAlpha = amt;
+        ctx.fillStyle = `hsl(${hue},80%,55%)`; ctx.fillRect(0, 0, W, H); ctx.restore();
+    }
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    const gl = ctx.createRadialGradient(W / 2, hz, R * .2, W / 2, hz, R * 1.5);
+    gl.addColorStop(0, `hsla(${hue},80%,70%,${.05 + .03 * Math.sin(T * .6)})`); gl.addColorStop(1, `hsla(${hue},80%,70%,0)`);
+    ctx.fillStyle = gl; ctx.fillRect(0, 0, W, H);
+    ctx.font = `${CELL * .9}px monospace`; ctx.textAlign = "center";
+    for (let i = 0; i < 40 + Math.min(k, 3) * 14; i++) {
+        const a = .25 + .5 * Math.sin(T * 1.3 + i * 2.1) ** 2;
+        ctx.fillStyle = `hsla(${hue},60%,85%,${a * .55})`;
+        ctx.fillText("+.*"[i % 3], (i * 173.3) % W, (i * 91.7) % (H * .36) + H * .02);
+    }
+    if (k > 0 && ph > .2 && ph < .34) {                           // a shooting star on later loops
+        const q = (ph - .2) / .14;
+        for (let s = 0; s < 14; s++) {
+            ctx.fillStyle = `hsla(${hue},70%,88%,${1 - s / 14})`;
+            ctx.fillText(s ? "-" : "*", W * (.15 + .7 * q) - s * CELL * .9, H * (.08 + .18 * q) - s * CELL * .3);
+        }
+    }
+    ctx.restore();
+};
+			/* ===== SCENE UPDATE 3: bell shards fly around, then rebuild into the revolver =====
+   Paste BELOW scene-update-2.js, above MAIN LOOP */
+
+function gunTargets() {                       // points on the real revolver's surface (local units)
+    const P = [], seg = (a, b, n) => { for (let i = 0; i <= n; i++) P.push([lerp(a[0], b[0], i / n), lerp(a[1], b[1], i / n), lerp(a[2], b[2], i / n)]); };
+    for (let i = 0; i < 150; i++) { const t = i / 150, a = t * 83; P.push([lerp(.35, 3.38, t), .42 + Math.sin(a) * .19, Math.cos(a) * .21]); }
+    seg([.30, .64, .10], [3.24, .64, .10], 40);
+    const fr = [[-.88, .52], [.42, .58], [.72, .28], [.58, -.30], [.12, -.48], [-.72, -.24], [-.88, .52]];
+    for (let i = 0; i < fr.length - 1; i++) { seg([fr[i][0], fr[i][1], .48], [fr[i + 1][0], fr[i + 1][1], .48], 10); seg([fr[i][0], fr[i][1], -.42], [fr[i + 1][0], fr[i + 1][1], -.42], 8); }
+    for (let i = 0; i < 110; i++) { const a = i * 2.4; P.push([lerp(-.72, -.04, (i * .618) % 1), .13 + Math.sin(a) * .37, .06 + Math.cos(a) * .37]); }
+    const gr = [[-.78, -.18], [-1.02, -.72], [-1.20, -1.18], [-1.34, -1.48], [-1.22, -1.66], [-.90, -1.76], [-.53, -1.74], [-.34, -1.48], [-.25, -.88], [-.18, -.22]];
+    for (let i = 0; i < gr.length - 1; i++) seg([gr[i][0], gr[i][1], .38], [gr[i + 1][0], gr[i + 1][1], .38], 7);
+    seg([.42, -.18, .34], [.42, -.68, .34], 6); seg([.42, -.68, .34], [-.22, -.72, .34], 8); seg([-.22, -.72, .34], [-.22, -.18, .34], 6);
+    return P;
+}
+function gunWorld([x, y, z]) {                // same pose the revolver has when it floats in
+    const u = CELL * 6.2, yaw = .45, pitch = 1.05, roll = .7, X = x * u, Y = y * u, Z = z * u;
+    const yx = X * Math.cos(yaw) - Z * Math.sin(yaw), yz = X * Math.sin(yaw) + Z * Math.cos(yaw);
+    const py = Y * Math.cos(pitch) - yz * Math.sin(pitch), pz = Y * Math.sin(pitch) + yz * Math.cos(pitch);
+    return { x: py * Math.cos(roll) - yx * Math.sin(roll) + W * .22, y: py * Math.sin(roll) + yx * Math.cos(roll) - H * .22, z: pz };
+}
+
+createWeaponFragments = function () {
+    const bx = getBellPosition().x, topY = CELL * 8.15;
+    weaponFragments = gunTargets().map(tg => {
+        const t = Math.random(), a = Math.random() * Math.PI * 2;
+        const rad = CELL * (.72 + 4.75 * Math.pow(t, .82) + .18 * Math.sin(t * Math.PI));   // a point on the bell's surface
+        const x = bx + Math.cos(a) * rad, y = topY - t * CELL * 13.2, z = Math.sin(a) * rad * .72;
+        const dx = x - bx, dy = y - (topY - CELL * 6.6), len = Math.hypot(dx, dy, z) || 1, dist = CELL * random(4, 12);
+        return { x, y, z,
+            bx: x + dx / len * dist + random(-1, 1) * CELL, by: y + dy / len * dist + CELL * random(0, 3), bz: z / len * dist + random(-6, 6) * CELL,
+            target: gunWorld(tg), phi: random(0, 6.28), sw: CELL * random(2, 7),
+            glyph: ["*", "+", ".", "@", "x"][Math.floor(random(0, 5))], color: Math.random() > .5 ? GOLD : SILVER };
+    });
+};
+
+drawWeaponFragments = function () {
+    const t = state.phaseTime, tb = .9;
+    for (const p of weaponFragments) {
+        let x, y, z, col = GOLD;
+        if (t < tb) {                                       // 1. the bell bursts apart
+            const e = easeOut(t / tb);
+            x = lerp(p.x, p.bx, e); y = lerp(p.y, p.by, e); z = lerp(p.z, p.bz, e);
+        } else {                                            // 2. shards swirl around and rebuild into the gun
+            const u = clamp((t - tb) / (3 - tb), 0, 1), e = easeInOut(u), o = Math.sin(e * Math.PI) * p.sw;
+            x = lerp(p.bx, p.target.x, e) + Math.cos(p.phi + e * 5) * o;
+            y = lerp(p.by, p.target.y, e) + Math.sin(p.phi + e * 5) * o;
+            z = lerp(p.bz, p.target.z, e) + Math.sin(p.phi + e * 5) * o * .5;
+            if (e > .65) col = p.color;
+        }
+        draw3D(x, y, z, p.glyph, col, 1);
+    }
+};
+
+const _drawFragments = drawFragments;
+drawFragments = function () { if (state.phase !== "assemble") _drawFragments(); };   // the old fading sparks are replaced by the shards
+
+			/* ===== SCENE UPDATE 4: QTE circles, breeze sunflowers, intricate hydrangeas, device fixes =====
+   Paste BELOW scene-update-3.js, above MAIN LOOP.  (This replaces the "glowing flowers" patch.) */
+
+/* ---------- 1. SUNFLOWERS: petals move in a breeze ---------- */
+sunflower = function (c, x, y, r, bloom, seed) {
+    const t = state.phaseTime, s = r * (.45 + .55 * bloom), open = .35 + .65 * bloom;
+    const gust = .5 + .5 * Math.sin(t * .55 - x * .004);                         // a gust that travels across the bunch
+    const halo = c.createRadialGradient(x, y, s * .3, x, y, s * 2.4);
+    halo.addColorStop(0, `rgba(255,200,70,${.1 + .38 * bloom})`); halo.addColorStop(1, "rgba(255,200,70,0)");
+    c.fillStyle = halo; c.fillRect(x - s * 2.4, y - s * 2.4, s * 4.8, s * 4.8);
+    c.save(); c.translate(x + Math.sin(t * .9 + seed) * s * .03 * (.5 + gust), y); c.scale(1, .94);
+    const ring = (n, len, wid, off, c1, c2, rim) => {
+        for (let i = 0; i < n; i++) {
+            const a0 = i / n * Math.PI * 2 + off, l = len * (.92 + .12 * Math.sin(i * 5.1 + seed)) * (1 + .035 * Math.sin(t * 1.7 + i));
+            const w = wid * (.45 + .55 * bloom);
+            const flutter = Math.sin(t * 1.5 + i * .9 + seed + a0 * 2) * (.05 + .07 * gust) * bloom;
+            const bend = Math.sin(t * 1.9 + i * 1.3 + seed) * (.08 + .22 * gust) * l * bloom;   // tips curl with the wind
+            c.save(); c.rotate(a0 + flutter); c.translate(s * .28, 0);
+            const g = c.createLinearGradient(0, 0, l, 0); g.addColorStop(0, c1); g.addColorStop(1, c2);
+            c.fillStyle = g; c.beginPath(); c.moveTo(0, 0);
+            c.bezierCurveTo(l * .25, -w * 1.1 + bend * .2, l * .75, -w * .8 + bend * .7, l, bend);
+            c.bezierCurveTo(l * .75, w * .8 + bend * .7, l * .25, w * 1.1 + bend * .2, 0, 0); c.fill();
+            c.strokeStyle = "rgba(80,35,0,.6)"; c.lineWidth = Math.max(1.2, s * .035); c.stroke();
+            c.strokeStyle = "rgba(130,60,0,.35)"; c.lineWidth = 1;
+            c.beginPath(); c.moveTo(l * .05, 0); c.quadraticCurveTo(l * .5, bend * .3, l * .86, bend * .85); c.stroke();
+            c.restore();
+        }
+    };
+    ring(22, s * 1.05 * open, s * .2, 0, "#b8650c", "#ffc933", "rgba(255,235,150,.45)");
+    ring(18, s * .9 * open, s * .19, Math.PI / 18, "#d9820f", "#ffe45c", "rgba(255,245,190,.5)");
+    ring(14, s * .62 * open, s * .15, Math.PI / 14, "#e89a1a", "#fff08a", "rgba(255,250,210,.5)");
+    c.fillStyle = "#3a200d"; c.beginPath(); c.arc(0, 0, s * .4, 0, 7); c.fill();
+    for (let k = 0; k < 3; k++) { c.strokeStyle = `rgba(200,140,50,${.18 + k * .08})`; c.lineWidth = 1; c.beginPath(); c.arc(0, 0, s * (.14 + k * .11), 0, 7); c.stroke(); }
+    for (let i = 0; i < 140; i++) {
+        const a = i * 2.39996, d = s * .38 * Math.sqrt(i / 140);
+        c.fillStyle = i % 5 ? "#2b180a" : "#d19a35";
+        c.fillRect(Math.cos(a) * d, Math.sin(a) * d, Math.max(1, s * .035), Math.max(1, s * .035));
+    }
+    if (bloom < .7) {
+        c.fillStyle = `rgba(70,140,60,${1 - bloom / .7})`;
+        for (let i = 0; i < 10; i++) { c.save(); c.rotate(i * .628); c.beginPath(); c.ellipse(s * .5, 0, s * .55, s * .16, 0, 0, 7); c.fill(); c.restore(); }
+    }
+    c.restore();
+};
+
+/* ---------- 2. HYDRANGEAS: layered, veined, heart-shaped sepals ---------- */
+hydrangea = function (c, x, y, r, bloom, seed) {
+    const t = state.phaseTime, s = r * (.5 + .5 * bloom), N = 150;
+    const halo = c.createRadialGradient(x, y, s * .3, x, y, s * 2.1);
+    halo.addColorStop(0, `rgba(140,160,255,${.1 + .36 * bloom})`); halo.addColorStop(1, "rgba(140,160,255,0)");
+    c.fillStyle = halo; c.fillRect(x - s * 2.1, y - s * 2.1, s * 4.2, s * 4.2);
+    c.save(); c.translate(x, y);
+    const base = c.createRadialGradient(-s * .25, -s * .3, s * .1, 0, 0, s * 1.1);
+    base.addColorStop(0, "#5a78d8"); base.addColorStop(1, "#1d2d78");
+    c.fillStyle = base; c.beginPath(); c.arc(0, 0, s * 1.02, 0, 7); c.fill();
+    const pal = [[104, 134, 232], [134, 158, 246], [172, 152, 236], [204, 164, 232], [112, 176, 242], [150, 130, 224]];
+    const sepal = (l, w, fill, edge) => {
+        c.beginPath(); c.moveTo(0, 0);
+        c.bezierCurveTo(l * .2, -w, l * .8, -w * 1.15, l * .97, -w * .35);
+        c.quadraticCurveTo(l * 1.0, -w * .02, l * .84, 0);                      // the notch at the tip
+        c.quadraticCurveTo(l * 1.0, w * .02, l * .97, w * .35);
+        c.bezierCurveTo(l * .8, w * 1.15, l * .2, w, 0, 0);
+        const g = c.createLinearGradient(0, 0, l, 0); g.addColorStop(0, fill[0]); g.addColorStop(.55, fill[1]); g.addColorStop(1, fill[2]);
+        c.fillStyle = g; c.fill();
+        c.strokeStyle = edge; c.lineWidth = Math.max(.6, l * .05); c.stroke();
+        c.strokeStyle = "rgba(255,255,255,.28)"; c.lineWidth = Math.max(.5, l * .03);   // centre vein and two side veins
+        c.beginPath(); c.moveTo(l * .1, 0); c.lineTo(l * .78, 0);
+        c.moveTo(l * .2, 0); c.lineTo(l * .62, -w * .5); c.moveTo(l * .2, 0); c.lineTo(l * .62, w * .5); c.stroke();
+    };
+    for (let i = N - 1; i >= 0; i--) {                                          // outer florets first, centre last
+        const a = i * 2.39996 + seed, d = s * .98 * Math.sqrt(i / N), depth = 1 - d / s;
+        const o = clamp(bloom * 1.6 - (1 - depth) * .55, 0, 1);
+        const fr = s * (.17 + .09 * depth) * (.35 + .65 * o);
+        const col = pal[(i * 7 + Math.floor(d * 3)) % pal.length], sh = .72 + .38 * depth;
+        const rgb = k => `rgb(${Math.min(255, col[0] * k | 0)},${Math.min(255, col[1] * k | 0)},${Math.min(255, col[2] * k | 0)})`;
+        c.save(); c.translate(Math.cos(a) * d, Math.sin(a) * d * .95);
+        c.rotate(i * .9 + Math.sin(t * 1.4 + i) * .06 * bloom);
+        for (let p = 0; p < 4; p++) { c.rotate(Math.PI / 2); sepal(fr * 1.25, fr * .58, [rgb(1.28 * sh), rgb(sh), rgb(.78 * sh)], rgb(.55 * sh)); }
+        c.fillStyle = "#f3f0ff"; c.beginPath(); c.arc(0, 0, fr * .15, 0, 7); c.fill();       // tiny stamens
+        c.fillStyle = "#ffe9a8";
+        for (let k = 0; k < 4; k++) c.fillRect(Math.cos(k * 1.57 + .8) * fr * .28, Math.sin(k * 1.57 + .8) * fr * .28, Math.max(.8, fr * .07), Math.max(.8, fr * .07));
+        c.restore();
+    }
+    const lightG = c.createRadialGradient(-s * .35, -s * .4, 0, 0, 0, s * 1.05);
+    lightG.addColorStop(0, "rgba(255,255,255,.3)"); lightG.addColorStop(.6, "rgba(255,255,255,0)"); lightG.addColorStop(1, "rgba(10,15,60,.38)");
+    c.fillStyle = lightG; c.beginPath(); c.arc(0, 0, s * 1.02, 0, 7); c.fill();
+    c.restore();
+};
+
+/* ---------- 3. GLOWING ASCII BLOOM + HIGHLIGHTS ---------- */
+let flowerHeads = [], flowerAlpha = 1;
+function recordHead(kind, c, x, y, r, b, seed) { const m = c.getTransform(); flowerHeads.push({ kind, x: m.a * x + m.e, y: m.d * y + m.f, r: r * m.a, b, seed }); }
+const _sunflower = sunflower, _hydrangea = hydrangea, _bunch = peonyBunch;
+sunflower = function (c, x, y, r, b, seed) { recordHead("s", c, x, y, r, b, seed); _sunflower(c, x, y, r, b, seed); };
+hydrangea = function (c, x, y, r, b, seed) { recordHead("h", c, x, y, r, b, seed); _hydrangea(c, x, y, r, b, seed); };
+peonyBunch = function (c, bloom, alpha) {
+    flowerHeads = []; flowerAlpha = alpha;
+    c.save(); c.translate(W * .5, H * .34); c.scale(1.2, 1.2); c.translate(-W * .5, -H * .34);
+    _bunch(c, bloom, alpha); c.restore();
+    c.save(); c.globalCompositeOperation = "lighter";
+    flowerHeads.forEach(h => {
+        const col = h.kind === "s" ? "255,190,60" : "150,170,255";
+        const g = c.createRadialGradient(h.x, h.y, h.r * .2, h.x, h.y, h.r * 2.3);
+        g.addColorStop(0, `rgba(${col},${.16 * h.b * alpha})`); g.addColorStop(1, `rgba(${col},0)`);
+        c.fillStyle = g; c.fillRect(h.x - h.r * 2.3, h.y - h.r * 2.3, h.r * 4.6, h.r * 4.6);
+    });
+    c.restore();
+};
+function drawFlowerGlow() {
+    const t = state.phaseTime, A = flowerAlpha * (state.phase === "flowerCollapse" ? 1 - clamp((t - 2.3) / .6, 0, 1) : 1);
+    if (A < .02 || !flowerHeads.length) return;
+    const cw = Math.max(3.6, Math.min(5.1, W / 150)), ch = cw * 1.32, ramp = " .:-=+*#%@";
+    ctx.save(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.globalCompositeOperation = "lighter";
+    ctx.font = `${ch * .92}px monospace`; ctx.textBaseline = "top"; ctx.textAlign = "left";
+    flowerHeads.forEach((h, hi) => {
+        const sun = h.kind === "s", col = sun ? [255, 205, 90] : [170, 190, 255], R = h.r * 2.3;
+        for (let gy = Math.floor((h.y - R) / ch); gy < Math.ceil((h.y + R) / ch); gy++)
+            for (let gx = Math.floor((h.x - R) / cw); gx < Math.ceil((h.x + R) / cw); gx++) {
+                const px = gx * cw + cw / 2, py = gy * ch + ch / 2, dx = px - h.x, dy = py - h.y, d = Math.hypot(dx, dy) / R;
+                if (d > 1) continue;
+                const ang = Math.atan2(dy, dx);
+                const rays = sun ? .5 + .5 * Math.cos(ang * 22 + t * .8 + h.seed) : .5 + .5 * Math.sin(d * 18 - t * 1.6 + h.seed);
+                let v = Math.pow(1 - d, 1.6) * (.45 + .55 * rays) * (.65 + .35 * Math.sin(t * 1.7 + gx * .35 + gy * .5 + hi)) * h.b * A;
+                v += Math.max(0, 1 - Math.hypot((px - (h.x - h.r * .35)) / (h.r * .55), (py - (h.y - h.r * .4)) / (h.r * .45))) * .8 * h.b * A;
+                if (v < .08) continue;
+                ctx.fillStyle = `rgba(${col},${Math.min(.9, v * 1.1)})`;
+                ctx.fillText(ramp[Math.min(ramp.length - 1, Math.floor(v * ramp.length))], gx * cw, gy * ch);
+            }
+        ctx.textAlign = "center"; ctx.font = `${ch * 1.25}px monospace`;
+        const n = sun ? 22 : 16;
+        for (let i = 0; i < n; i++) {
+            const tw = Math.pow(Math.max(0, Math.sin(t * 2.2 + i * 1.9 + hi * 3)), 3) * h.b * A;
+            if (tw < .06) continue;
+            const a = sun ? i / n * Math.PI * 2 : i * 2.39996 + h.seed, s = h.r * (.45 + .55 * h.b);
+            const rr = sun ? s * (.28 + 1.05 * (.35 + .65 * h.b)) : s * .9 * Math.sqrt((i + .5) / n);
+            ctx.fillStyle = sun ? `rgba(255,240,170,${tw})` : `rgba(225,235,255,${tw})`;
+            ctx.fillText(tw > .6 ? "@" : "*", h.x + Math.cos(a) * rr, h.y + Math.sin(a) * rr * .94 - ch * .5);
+        }
+        ctx.font = `${ch * .92}px monospace`; ctx.textAlign = "left";
+    });
+    ctx.textAlign = "center";
+    for (let i = 0; i < 90; i++) {
+        const h = flowerHeads[i % flowerHeads.length], ph = (t * .22 + i * .137) % 1;
+        ctx.fillStyle = (h.kind === "s" ? "rgba(255,215,110," : "rgba(180,200,255,") + Math.sin(ph * Math.PI) * A * .8 + ")";
+        ctx.fillText(".*+·"[i % 4], h.x + Math.sin(i * 7.3 + t * .9) * h.r * (.4 + ph), h.y - h.r * .3 - ph * h.r * 3.4);
+    }
+    ctx.restore();
+}
+const _asciiBeforeGlow = drawChristmasRoomAscii;
+drawChristmasRoomAscii = function () {
+    _asciiBeforeGlow();
+    if (state.phase === "flowerReveal" || state.phase === "flowerCollapse") drawFlowerGlow();
+};
+
+/* ---------- 4. QTE CIRCLES (bell taps + central FIRE prompt) ---------- */
+const qte = { nx: .5, ny: .45, px: .5, py: .45, born: 0, fx: [] };
+const qteRadius = () => clamp(Math.min(W, H) * .075, 34, 62);
+function qteNext() {
+    qte.px = qte.nx; qte.py = qte.ny;
+    for (let i = 0; i < 12; i++) { qte.nx = Math.random(); qte.ny = Math.random(); if (Math.hypot(qte.nx - qte.px, qte.ny - qte.py) > .3) break; }
+    qte.born = state.time;
+}
+function qteSpot() {                                   // always kept fully inside the screen, whatever the device
+    if (state.phase === "ready") return { x: W / 2, y: H / 2, r: clamp(Math.min(W, H) * .11, 48, 90), label: "FIRE" };
+    const r = qteRadius(), m = r * 2.1 + CELL * 3;
+    return { x: m + qte.nx * Math.max(0, W - 2 * m), y: m + qte.ny * Math.max(0, H - 2 * m), r, label: "TAP" };
+}
+const qteActive = () => (state.phase === "bell" && !state.broken) || state.phase === "ready";
+window.addEventListener("pointerdown", e => {          // runs before the canvas listener: only a tap on the circle goes through
+    if (!qteActive()) return;
+    const q = qteSpot();
+    if (Math.hypot(e.clientX - q.x, e.clientY - q.y) <= q.r * 1.35) {
+        qte.fx.push({ x: q.x, y: q.y, r: q.r, t: state.time });
+        if (state.phase === "bell") qteNext();
+        return;
+    }
+    e.stopImmediatePropagation(); e.preventDefault();
+    qte.fx.push({ x: e.clientX, y: e.clientY, r: q.r * .35, t: state.time });
+}, true);
+
+function drawQTE() {
+    const ph = state.phase, t = state.time;
+    qte.fx = qte.fx.filter(f => t - f.t < .6);
+    ctx.save(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff";
+    qte.fx.forEach(f => {
+        const u = (t - f.t) / .6; ctx.font = `${f.r * .3}px monospace`; ctx.globalAlpha = 1 - u;
+        for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, rr = f.r * (1 + u * 1.6); ctx.fillText(".*+o"[i % 4], f.x + Math.cos(a) * rr, f.y + Math.sin(a) * rr); }
+    });
+    if (qteActive()) {
+        if (ph === "bell" && t - qte.born > 4.5) qteNext();
+        const q = qteSpot(), p = (t * 1.15) % 1, pulse = .5 + .5 * Math.sin(t * 6);
+        const ring = (rad, glyphs, alpha, size, spin) => {
+            ctx.font = `${size}px monospace`; ctx.globalAlpha = alpha;
+            const n = Math.max(8, Math.round(Math.PI * 2 * rad / (size * .62)));
+            for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2 + spin; ctx.fillText(glyphs[i % glyphs.length], q.x + Math.cos(a) * rad, q.y + Math.sin(a) * rad); }
+        };
+        ring(q.r * (2.1 - 1.1 * p), "o.", .15 + .7 * p, q.r * .26, 0);           // shrinking "hit now" ring
+        ring(q.r * (1 + .06 * pulse), "O*", .95, q.r * .3, t * .4);               // pulsing target ring
+        ring(q.r * .72, ".", .45, q.r * .24, -t * .3);
+        ctx.globalAlpha = .7 + .3 * pulse; ctx.font = `bold ${q.r * .42}px monospace`; ctx.fillText(q.label, q.x, q.y);
+        ctx.font = `${q.r * .3}px monospace`;
+        for (let k = 0; k < 4; k++) { const a = Math.PI / 4 + k * Math.PI / 2; ctx.fillText("+", q.x + Math.cos(a) * q.r * 1.5, q.y + Math.sin(a) * q.r * 1.5); }
+    }
+    ctx.restore();
+}
+const _drawInterface = drawInterface;
+drawInterface = function () { _drawInterface(); drawQTE(); };
+
+/* ---------- 5. DEVICE FIXES: note paper + moon text scale on phones/tablets ---------- */
+(function () {
+    const swap = (fn, pairs) => { let s = fn.toString(); pairs.forEach(([a, b]) => s.includes(a) ? (s = s.replace(a, b)) : console.warn("Marker missing:", a)); return (0, eval)("(" + s + ")"); };
+    drawFlowerNoteTypewriter = swap(drawFlowerNoteTypewriter, [["const paperSize = Math.min(W * 0.30, H * 0.265);",
+        "const paperSize = W < 700 ? Math.min(W * 0.8, H * 0.32) : Math.min(W * 0.30, H * 0.265);"]]);
+    buildMoonArt = swap(buildMoonArt, [["rows = 27", "rows = Math.max(15, Math.min(27, Math.round(Math.min(W * 0.40, H * 0.43) / 12)))"]]);
+    moonArt = null;
+})();
+			/* =========================================================
+   MAIN LOOP
+========================================================= */
+
+let lastTime = performance.now();
+
+function animate(now) {
+
+    const dt = Math.min(
+        (now - lastTime) / 1000,
+        .04
+    );
+
+    lastTime = now;
+
+    state.time += dt;
+
+    // BELL PHYSICS
+    if (state.phase === "bell") {
+
+        state.bellAngle += state.bellVelocity * dt;
+
+        state.bellVelocity *= Math.pow(.08, dt);
+
+        if (!state.started) {
+
+            state.bellAngle =
+                Math.sin(state.time * 1.2) * .035;
+        }
+
+        state.excitement = Math.max(
+            0,
+            state.excitement - dt * .08
+        );
+
+        // Kitten movement
+        if (state.started) {
+
+            const speed = 2.4 + state.excitement * 3;
+
+            const t = Math.min(1, dt * speed);
+
+            state.catX = lerp(
+                state.catX,
+                state.catTargetX,
+                t
+            );
+
+            state.catY = lerp(
+                state.catY,
+                state.catTargetY,
+                t
+            );
+        }
+    }
+
+    // PHASE UPDATE
+    if (state.phase !== "bell") {
+
+        updatePhases(dt);
+    }
+
+    // RENDER
+    drawBackground();
+
+    // Bell sequence
+    if (state.phase === "bell") {
+
+        drawString();
+
+        drawBell();
+
+        drawKitten();
+
+        drawFragments();
+    }
+
+    // Bell break / weapon assembly
+    if (state.phase === "assemble") {
+
+        updateFragments(dt);
+
+        drawFragments();
+
+        drawWeaponFragments();
+    }
+
+    // Revolver stages
+    if (
+        state.phase === "float" ||
+        state.phase === "tilt" ||
+        state.phase === "chamber" ||
+        state.phase === "close" ||
+        state.phase === "ready" ||
+        state.phase === "fakeFire" ||
+        state.phase === "fire"
+    ) {
+
+        drawRevolver();
+
+        drawCartridge();
+    }
+
+    // Projectile journey
+    if (state.phase === "flight") {
+        drawTrailParticles();
+        drawProjectile();
+    }
+
+    // Bullet impact transforms into the dim home interior and Christmas tree sequence.
+    if (["impact", "treeReveal", "treeLights", "ornamentFall", "ornamentRoll", "flowerReveal", "flowerCollapse", "moonLoop"].includes(state.phase)) {
+        drawChristmasRoomAscii();
+        // The personal note appears only on the final flower tableau.
+        drawFlowerNoteTypewriter();
+    }
+
+    // UI
+    drawInterface();
+
+    requestAnimationFrame(animate);
+}
+
+requestAnimationFrame(animate);
+
+</script>
+</body>
+</html>
