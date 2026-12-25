@@ -2283,7 +2283,7 @@ Before this year ends , this is a reminder that you kicked ass this year , and y
 Thank you for being you everyday day in and day out , and let me tell you its damn nice that you exist, and yk you can fall a little , lose your way , its not necessary to win everyday but at the end of each day you'll have people looking out for you , and I've always got your back. So chin up champ you got everything in your camp .
 I know the days will change , the number will go from 6-7 but you got it and I believe that. And I know for sure that the odds will always be in your favor.
 
-Too long.. Happy happy always .. miss you..lots of Love you .. I'll see you soon`;
+Too long.. Happy happy always .. miss you..lots of Love .. I'll see you soon`;
 
 function drawFlowerNoteTypewriter() {
     if (state.phase !== "flowerReveal") return;
@@ -2964,6 +2964,9 @@ drawChristmasRoomAscii = function () {
     if (state.phase === "moonLoop") drawMoonScene();
     else originalRoomAscii();
 };
+
+
+
 /* ===== SCENE UPDATE: paste BELOW the moon patch, above MAIN LOOP ===== */
 
 /* ---------- 1. ASCII MOON ---------- */
@@ -3247,6 +3250,8 @@ drawCartridge = function () {
         if (p === "close" && t > .34 && t < .5) glint(-.04, "*", "#fff4c8", 3);
     }
 };
+
+
 /* ===== SCENE UPDATE 2: paste BELOW scene-update.js, above MAIN LOOP ===== */
 
 /* ---------- 1. KITTEN: full body, dense ASCII, bats the bell ---------- */
@@ -3654,7 +3659,9 @@ drawMoonScene = function () {
     }
     ctx.restore();
 };
-			/* ===== SCENE UPDATE 3: bell shards fly around, then rebuild into the revolver =====
+
+
+/* ===== SCENE UPDATE 3: bell shards fly around, then rebuild into the revolver =====
    Paste BELOW scene-update-2.js, above MAIN LOOP */
 
 function gunTargets() {                       // points on the real revolver's surface (local units)
@@ -3711,7 +3718,8 @@ drawWeaponFragments = function () {
 const _drawFragments = drawFragments;
 drawFragments = function () { if (state.phase !== "assemble") _drawFragments(); };   // the old fading sparks are replaced by the shards
 
-			/* ===== SCENE UPDATE 4: QTE circles, breeze sunflowers, intricate hydrangeas, device fixes =====
+
+/* ===== SCENE UPDATE 4: QTE circles, breeze sunflowers, intricate hydrangeas, device fixes =====
    Paste BELOW scene-update-3.js, above MAIN LOOP.  (This replaces the "glowing flowers" patch.) */
 
 /* ---------- 1. SUNFLOWERS: petals move in a breeze ---------- */
@@ -3928,6 +3936,154 @@ drawInterface = function () { _drawInterface(); drawQTE(); };
     buildMoonArt = swap(buildMoonArt, [["rows = 27", "rows = Math.max(15, Math.min(27, Math.round(Math.min(W * 0.40, H * 0.43) / 12)))"]]);
     moonArt = null;
 })();
+
+
+/* ===== SCENE UPDATE 5: clean screen edges + background music + sound effects =====
+   Paste BELOW scene-update-4 (the QTE patch), above MAIN LOOP */
+
+/* ---------- 1. EDGE TEXT: only the INTERACTIONS counter stays ---------- */
+drawInterface = function () {
+    if (state.phase === "bell") {
+        ctx.save();
+        ctx.font = `${CELL * .75}px monospace`; ctx.fillStyle = "rgba(200,200,200,0.45)";
+        ctx.textBaseline = "middle"; ctx.textAlign = "left";
+        ctx.fillText(`INTERACTIONS: ${state.touches}/${state.maxTouches}`, CELL * 2, H - CELL * 2.5);
+        ctx.restore();
+    }
+    drawQTE();
+};
+
+/* ---------- 2. AUDIO ---------- */
+const Snd = (() => {
+    const BGM_FILE = "bgm.mp3";      // put your track next to the HTML file with this name (optional)
+    const BGM_VOL = 0.25;            // 25% - quiet background
+    const SFX_VOL = 0.18;
+    let ac, sfx, music, verb, bgm = null, started = false, muted = false, genOn = false;
+
+    function ensure() {
+        if (ac) return ac;
+        const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+        ac = new AC();
+        const master = ac.createGain(); master.connect(ac.destination); ac.master = master;
+        music = ac.createGain(); music.gain.value = BGM_VOL; music.connect(master);
+        sfx = ac.createGain(); sfx.gain.value = SFX_VOL; sfx.connect(master);
+        const len = ac.sampleRate * 2.4, buf = ac.createBuffer(2, len, ac.sampleRate);   // synthetic reverb tail
+        for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6); }
+        verb = ac.createConvolver(); verb.buffer = buf;
+        const vg = ac.createGain(); vg.gain.value = .55; verb.connect(vg); vg.connect(master);
+        return ac;
+    }
+    const send = (node, bus, wet) => { node.connect(bus); if (wet) { const s = ac.createGain(); s.gain.value = wet; node.connect(s); s.connect(verb); } };
+
+    function tone(f, dur, type = "sine", vol = .3, when = 0, wet = .3, bus = sfx, glideTo = 0) {
+        if (!ac) return;
+        const t = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
+        o.type = type; o.frequency.setValueAtTime(f, t);
+        if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, t + dur);
+        g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        o.connect(g); send(g, bus, wet); o.start(t); o.stop(t + dur + .05);
+    }
+    function noise(dur, vol, type, f0, f1, when = 0, wet = .2, bus = sfx) {
+        if (!ac) return;
+        const t = ac.currentTime + when, n = Math.floor(ac.sampleRate * dur), buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+        const s = ac.createBufferSource(); s.buffer = buf;
+        const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(f1, t + dur);
+        const g = ac.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        s.connect(fl); fl.connect(g); send(g, bus, wet); s.start(t);
+    }
+    const bell = (f, vol = .22, when = 0, bus = sfx) =>
+        [[1, 1], [2.76, .5], [5.4, .25], [8.93, .12]].forEach(([r, a], i) => tone(f * r, 2.6 / (1 + i * .5), "sine", vol * a, when, .5, bus));
+    const PENT = [0, 2, 4, 7, 9, 12, 14, 16];                          // major pentatonic steps
+    const note = (base, i) => base * Math.pow(2, PENT[i % PENT.length] / 12 + Math.floor(i / PENT.length));
+
+    /* ----- generated background music (used when bgm.mp3 is not found) ----- */
+    function startGenerated() {
+        if (genOn || !ac) return; genOn = true;
+        const chords = [[220, 261.6, 329.6], [174.6, 220, 261.6], [261.6, 329.6, 392], [196, 246.9, 293.7]];   // Am F C G
+        let ci = 0;
+        const pad = () => {
+            if (!genOn) return;
+            chords[ci++ % 4].forEach((f, i) => {
+                [f / 2, f].forEach(ff => {
+                    const t = ac.currentTime, o = ac.createOscillator(), g = ac.createGain(), fl = ac.createBiquadFilter();
+                    o.type = "triangle"; o.frequency.value = ff * (1 + (i - 1) * .002); fl.type = "lowpass"; fl.frequency.value = 700;
+                    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.12, t + 2.5); g.gain.linearRampToValueAtTime(.0001, t + 8.5);
+                    o.connect(fl); fl.connect(g); send(g, music, .5); o.start(t); o.stop(t + 9);
+                });
+            });
+            setTimeout(pad, 8000);
+        };
+        const box = () => {                                              // sparse music-box notes
+            if (!genOn) return;
+            bell(note(440, Math.floor(Math.random() * 8)), .1, 0, music);
+            setTimeout(box, 700 + Math.random() * 1700);
+        };
+        pad(); setTimeout(box, 1500);
+    }
+    function startMusic() {
+        try {
+            bgm = new Audio(typeof BGM_DATA !== "undefined" ? BGM_DATA : BGM_FILE); bgm.loop = true; bgm.volume = BGM_VOL;
+            bgm.addEventListener("error", () => { bgm = null; startGenerated(); });
+            const p = bgm.play(); if (p && p.catch) p.catch(() => { bgm = null; startGenerated(); });
+        } catch (e) { startGenerated(); }
+    }
+
+    return {
+        unlock() {
+            if (!ensure()) return;
+            if (ac.state === "suspended") ac.resume();
+            if (!started) { started = true; startMusic(); }
+        },
+        toggleMute() { muted = !muted; if (ac) ac.master.gain.value = muted ? 0 : 1; if (bgm) bgm.muted = muted; },
+        pause(p) { if (!ac) return; if (p) { ac.suspend(); if (bgm) bgm.pause(); } else { ac.resume(); if (bgm && started) bgm.play().catch(() => {}); } },
+        hit(n) {                                                          // kitten paw meets the bell
+            if (!ensure()) return;
+            noise(.06, .25, "lowpass", 900, 200, .12, .05);
+            bell(note(392, n), .2, .16);
+        },
+        phase(p) {
+            if (!ensure()) return;
+            switch (p) {
+                case "assemble":
+                    noise(.7, .5, "highpass", 3000, 1200, 0, .4);
+                    for (let i = 0; i < 6; i++) bell(note(660, 7 - i), .12, i * .08);
+                    tone(180, 2.6, "sawtooth", .08, .6, .5, sfx, 1400);                // shards rushing into the gun
+                    break;
+                case "tilt": noise(.12, .3, "bandpass", 1800, 600, 0, .1); tone(90, .3, "square", .12); break;
+                case "chamber": noise(.05, .35, "highpass", 4000, 2000, .1, .05); tone(520, .1, "square", .08, .1); tone(70, .25, "sine", .3, .05, .1); break;
+                case "close": noise(.04, .4, "highpass", 3500, 1800, .3, .05); tone(110, .18, "square", .22, .32, .1); break;      // wrist flick snap
+                case "ready": tone(880, .3, "sine", .1, 0, .6); break;
+                case "fakeFire": noise(.03, .45, "highpass", 5000, 2500, 0, .05); for (let i = 0; i < 5; i++) noise(.02, .2, "highpass", 4000, 3000, .08 + i * .05, 0); break;
+                case "fire":
+                    noise(.45, .9, "lowpass", 6000, 200, 0, .6); tone(55, .5, "sine", .8, 0, .2, sfx, 28); noise(.05, .8, "highpass", 2000, 1000, 0, .1);
+                    break;
+                case "flight": noise(3.2, .35, "bandpass", 300, 3500, 0, .6); tone(300, 3.2, "sine", .1, 0, .6, sfx, 1800); break;
+                case "impact": tone(60, 1.2, "sine", .7, 0, .5, sfx, 30); for (let i = 0; i < 5; i++) bell(note(523, i), .14, i * .05); break;
+                case "treeLights": for (let i = 0; i < 24; i++) tone(note(784, (i * 3) % 8), .6, "sine", .09, i * .225, .7); break;
+                case "ornamentFall": tone(1200, 1.4, "sine", .12, 0, .5, sfx, 300); break;
+                case "ornamentRoll": noise(2.6, .08, "lowpass", 400, 120, 0, .1); bell(660, .12, 2.2); break;
+                case "flowerReveal": for (let i = 0; i < 12; i++) bell(note(392, i), .08, .6 + i * .22); break;                // blooming arpeggio
+                case "flowerCollapse": for (let i = 0; i < 10; i++) bell(note(392, 11 - i), .07, i * .25); break;              // the same notes in reverse
+                case "moonLoop": tone(110, 6, "sine", .18, 0, .8); tone(165, 6, "sine", .1, 0, .8); break;
+            }
+        }
+    };
+})();
+
+["pointerup", "touchend", "keydown", "mouseup"].forEach(ev => window.addEventListener(ev, () => Snd.unlock(), { passive: true }));
+window.addEventListener("keydown", e => { if (e.code === "KeyM") Snd.toggleMute(); });
+document.addEventListener("visibilitychange", () => Snd.pause(document.hidden));
+
+const _changePhaseSnd = changePhase;
+changePhase = function (p) { _changePhaseSnd(p); Snd.phase(p); };
+
+const _handleInputSnd = handleInput;
+handleInput = function () {
+    const before = state.touches, ph = state.phase;
+    _handleInputSnd();
+    if (ph === "bell" && state.touches > before) Snd.hit(state.touches);
+};
 			/* =========================================================
    MAIN LOOP
 ========================================================= */
